@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Питомец-тренер</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<div id="scene">
+  <div id="backdrop"></div>
+  <span class="chip" id="stage"></span>
+  <span class="chip" id="coins" title="Монеты"></span>
+  <p id="mood" aria-live="polite"></p>
+  <div class="stage-box">
+    <button id="pet" type="button"></button>
+    <div id="props"></div>
+    <div id="fx"></div>
+  </div>
+</div>
+<p id="timer" hidden></p>
+
+<div class="stats">
+  <label class="stat"><span data-icon="hunger">Сытость <b></b></span><progress id="hunger" max="100"></progress></label>
+  <label class="stat"><span data-icon="thirst">Вода <b></b></span><progress id="thirst" max="100"></progress></label>
+  <label class="stat"><span data-icon="happiness">Счастье <b></b></span><progress id="happiness" max="100"></progress></label>
+</div>
+<label class="stat growth"><span data-icon="star"><em id="growthText"></em></span><progress id="growth" max="1"></progress></label>
+
+<main id="tasksPanel">
+  <h2>Спорт</h2><div id="sport"></div>
+  <h2>Саморазвитие</h2><div id="self"></div>
+</main>
+<main id="shopPanel">
+  <h2>Еда и напитки</h2><div class="grid" id="food"></div>
+  <h2>Гулять</h2><div class="grid" id="out"></div>
+  <h2>Дома</h2><div class="grid" id="home"></div>
+</main>
+<main id="petsPanel"><h2>Твои питомцы</h2><div class="grid" id="pets"></div></main>
+<small class="beta">Тестовая версия: прогресс может сброситься</small>
+
+<nav>
+  <label><input type="radio" name="tab" id="tab-tasks" checked><span data-glyph="plan"></span>Задания</label>
+  <label><input type="radio" name="tab" id="tab-shop"><span data-glyph="shop"></span>Магазин</label>
+  <label><input type="radio" name="tab" id="tab-pets"><span data-glyph="paw"></span>Питомцы</label>
+</nav>
+
+<p id="toast" role="status"></p>
+
+<dialog id="dialog">
+  <form method="dialog">
+    <label for="note" id="question"></label>
+    <textarea id="note" rows="3" maxlength="200" required></textarea>
+    <menu><button class="btn quiet" value="cancel" formnovalidate>Отмена</button><button class="btn" value="ok">Сохранить</button></menu>
+  </form>
+</dialog>
+
+<script type="module">
+import { TASKS, SHOP, STAGES, PETS, PLAN_REWARD, PLAN_XP, MIN_NOTE, COMBO_BONUS, newState, restore, xpOf, tick,
+         doTask, buy, blocked, itemOf, activityReward, newer, isDone, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
+import { petSvg, icon, glyph, eatFx, fxSvg, PLAY_FX, SCENES } from './art.js';
+
+const KEY = 'pet-v1';
+const $ = (id) => document.getElementById(id);
+
+// Вне Telegram скрипт тоже создаёт объект WebApp, но с platform 'unknown'.
+const tg = window.Telegram?.WebApp?.platform !== 'unknown' ? window.Telegram?.WebApp : null;
+const has = (version) => Boolean(tg?.isVersionAtLeast(version));
+
+if (tg) {
+  const theme = () => {
+    document.documentElement.dataset.theme = tg.colorScheme;
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (has('6.1')) { tg.setHeaderColor(color); tg.setBackgroundColor(color); }
+  };
+  theme();
+  tg.onEvent('themeChanged', theme);
+  tg.ready();
+  tg.expand();
+  if (has('7.7')) tg.disableVerticalSwipes(); // иначе прокрутка сворачивает игру
+}
+
+const parse = (text) => { try { return JSON.parse(text) || null; } catch { return null; } };
+
+// Копия в облаке Telegram. Пишем туда только после удачного чтения, чтобы пустая игра не затёрла прогресс.
+let cloudReady = false;
+const readCloud = () => new Promise((resolve) => {
+  if (!has('6.9')) return resolve(null);
+  const timeout = setTimeout(() => resolve(null), 3000);
+  tg.CloudStorage.getItem(KEY, (error, value) => {
+    clearTimeout(timeout);
+    cloudReady = !error;
+    resolve(error ? null : parse(value));
+  });
+});
+function writeCloud(saved) {
+  if (!cloudReady) return;
+  let text = JSON.stringify(saved);
+  if (text.length > 4096) text = JSON.stringify({ ...saved, notes: {} }); // лимит Telegram на значение
+  tg.CloudStorage.setItem(KEY, text);
+}
+
+// ponytail: облако читается только при запуске; два телефона одновременно потребуют сервера.
+async function load() {
+  let local = null;
+  try { local = parse(localStorage.getItem(KEY)); } catch { /* хранилище недоступно */ }
+  const saved = newer(local, await readCloud());
+  return saved ? restore(saved, Date.now()) : newState(Date.now());
+}
+
+let state = await load();
+
+function apply(next) {
+  if (!next) return false;
+  state = { ...next, savedAt: Date.now() };
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* приватный режим */ }
+  writeCloud(state);
+  render();
+  return true;
+}
+
+// Меняет HTML только когда он действительно другой, иначе анимации начинались бы заново.
+const shown = new Map();
+function paint(el, key, html) {
+  if (shown.get(el) === key) return;
+  shown.set(el, key);
+  el.innerHTML = html();
+}
+
+// Временный класс на сцене: радость, еда.
+const timers = {};
+function pulse(cls, ms) {
+  clearTimeout(timers[cls]);
+  $('scene').classList.remove(cls);
+  void $('scene').offsetWidth; // перезапуск анимации
+  $('scene').classList.add(cls);
+  timers[cls] = setTimeout(() => $('scene').classList.remove(cls), ms);
+}
+const joy = () => pulse('joy', 1200);
+
+function toast(text) {
+  $('toast').textContent = text;
+  clearTimeout(timers.toast);
+  timers.toast = setTimeout(() => { $('toast').textContent = ''; }, 3500);
+}
+
+const finish = (next) => { if (apply(next)) joy(); };
+
+function sure(question, yes) {
+  if (has('6.2')) tg.showConfirm(question, (ok) => { if (ok) yes(); });
+  else if (confirm(question)) yes();
+}
+
+function purchase(item) {
+  if (!apply(buy(state, item.id, Date.now()))) return;
+  scrollTo({ top: 0, behavior: 'smooth' });
+  if (item.minutes) {
+    joy();
+    toast(`${item.name}: начали!`);
+    return;
+  }
+  const stage = STAGES.indexOf(stageOf(xpOf(state)));
+  $('fx').innerHTML = fxSvg(eatFx(item.id, stage));
+  pulse('eating', 2800);
+  clearTimeout(timers.fx);
+  timers.fx = setTimeout(() => { $('fx').innerHTML = ''; joy(); }, 2800);
+}
+
+// Всплывающее окно: вызывает onSave(текст), только если нажали «Сохранить».
+function ask(question, onSave, text = '') {
+  const dialog = $('dialog'), note = $('note');
+  $('question').textContent = question;
+  note.value = text;
+  note.oninput = () => note.setCustomValidity(
+    note.value.trim().length < MIN_NOTE ? `Напиши хотя бы ${MIN_NOTE} символа` : '');
+  note.oninput();
+  dialog.returnValue = '';
+  dialog.onclose = () => { if (dialog.returnValue === 'ok') onSave(note.value); };
+  dialog.showModal();
+}
+
+// Строка или карточка: картинка, название, подпись и кнопка.
+function block(parent, className, id, art, onclick) {
+  const el = document.createElement('div');
+  el.className = className;
+  el.innerHTML = `${art}<div class="text"><div></div><small></small></div><button type="button" class="btn" data-id="${id}"></button>`;
+  $(parent).append(el);
+  const [title, note] = el.querySelector('.text').children;
+  const button = el.querySelector('button');
+  button.onclick = onclick;
+  return { el, title, note, button, art: el.firstElementChild };
+}
+
+const reward = (coins, xp) => `<span class="chips">${icon('coin', 16)}${coins}${icon('star', 16)}${xp}</span>`;
+const row = (parent, id, onclick) => block(parent, 'row', id, `<span class="badge">${glyph(id)}</span>`, onclick);
+
+const rows = TASKS.map((task) => {
+  const done = (note) => finish(doTask(state, task.id, Date.now(), note));
+  const r = row(task.ask ? 'self' : 'sport', task.id, () => (task.ask ? ask(task.ask, done) : done()));
+  r.title.textContent = task.name;
+  return { task, ...r };
+});
+const today = row('self', 'plan', () => finish(donePlan(state, Date.now())));
+const next = row('self', 'next', () => ask('Что сделаешь завтра?',
+  (note) => apply(planTask(state, note, Date.now())), state.plans[tomorrow(Date.now())]));
+
+const STAT_NAMES = { hunger: 'сытость', thirst: 'вода', happiness: 'счастье' };
+const duration = (minutes) => (minutes === 60 ? '1 час' : `${minutes} мин`);
+const shop = SHOP.map((item) => {
+  const r = block(item.place ?? 'food', 'card', item.id, icon(item.id, 64), () => purchase(item));
+  r.title.textContent = item.name;
+  r.note.textContent = Object.entries(item.add).map(([stat, n]) => `${STAT_NAMES[stat]} +${n}`).join(', ')
+    + (item.minutes ? ` · ${duration(item.minutes)}` : '');
+  return { item, ...r };
+});
+
+const pets = PETS.map((pet) => {
+  const r = block('pets', 'card', pet.id, '<span class="portrait"></span>', () => {
+    const choose = () => finish(choosePet(state, pet.id));
+    if (pet.id in state.pets) choose();
+    else sure(`Открыть питомца «${pet.name}» за ${pet.price} монет?`, choose);
+  });
+  r.title.textContent = pet.name;
+  return { pet, ...r };
+});
+
+// постоянные картинки интерфейса
+for (const el of document.querySelectorAll('span[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon, 18));
+const line = (body) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const NAV = {
+  plan: glyph('plan'),
+  shop: line('<path d="M5 8h14l-1 13H6ZM9 10V6a3 3 0 0 1 6 0v4"/>'),
+  paw: line('<ellipse cx="12" cy="16" rx="5" ry="4"/><circle cx="5" cy="11" r="2"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="19" cy="11" r="2"/>'),
+};
+for (const el of document.querySelectorAll('[data-glyph]')) el.innerHTML = NAV[el.dataset.glyph];
+
+$('pet').onclick = joy;
+
+function mood(s) {
+  if (s.thirst < 30) return 'Хочу пить!';
+  if (s.hunger < 30) return 'Я голодный!';
+  if (s.activity) return s.activity.place === 'out' ? 'Как здорово гулять!' : 'Дома весело!';
+  if (s.happiness < 30) return 'Мне скучно…';
+  return 'Мне хорошо!';
+}
+
+const clock = (ms) => {
+  const total = Math.ceil(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+};
+
+function render() {
+  const now = Date.now();
+  // развлечение закончилось: сохраняем и поздравляем
+  if (state.activity && now >= state.activity.endsAt) {
+    const gained = activityReward(state.activity.ids);
+    apply(tick(state, now));
+    toast(`Развлечение окончено! Счастье +${gained}`);
+    joy();
+    return;
+  }
+
+  const s = tick(state, now);
+  const xp = xpOf(s);
+  const stage = stageOf(xp);
+  const stageIndex = STAGES.indexOf(stage);
+  const petName = PETS.find((p) => p.id === s.pet).name;
+  const nextStage = STAGES[stageIndex + 1];
+  const sad = Math.min(s.hunger, s.thirst, s.activity ? 100 : s.happiness) < 30;
+  const ratio = nextStage ? (xp - stage.xp) / (nextStage.xp - stage.xp) : 1;
+  const crack = stageIndex ? 0 : [0.3, 0.6, 0.85].filter((t) => ratio >= t).length;
+  const ids = s.activity?.ids ?? [];
+  const place = s.activity?.place === 'out' ? 'park' : 'room';
+
+  $('stage').textContent = `${petName} · ${stage.name.toLowerCase()}`;
+  paint($('coins'), s.coins, () => `${icon('coin', 20)}${s.coins}`);
+  paint($('pet'), `${s.pet} ${stageIndex} ${sad} ${crack}`, () => petSvg(s.pet, stageIndex, { sad, crack }));
+  $('pet').ariaLabel = `${petName}, ${stage.name.toLowerCase()}. Погладить`;
+  $('mood').textContent = mood(s);
+
+  paint($('backdrop'), place, () => SCENES[place]);
+  paint($('props'), ids.join(), () => (ids.length ? fxSvg(ids.map((id) => PLAY_FX[id]).join('')) : ''));
+  for (const id of Object.keys(PLAY_FX)) $('scene').classList.toggle(`play-${id}`, ids.includes(id));
+  $('scene').classList.toggle('dim', ids.includes('cartoons'));
+
+  $('timer').hidden = !s.activity;
+  if (s.activity) {
+    $('timer').textContent = `${ids.map((id) => itemOf(id).name).join(' + ')} · ${clock(s.activity.endsAt - now)} · +${activityReward(ids)} счастья`;
+  }
+
+  for (const stat of ['hunger', 'thirst', 'happiness']) {
+    const el = $(stat);
+    el.value = s[stat];
+    el.parentElement.classList.toggle('low', s[stat] < 30);
+    el.parentElement.querySelector('b').textContent = Math.round(s[stat]);
+  }
+  $('growth').value = ratio;
+  $('growthText').textContent = !nextStage ? 'Питомец вырос'
+    : `${stageIndex ? 'До роста' : 'До вылупления'} ещё ${nextStage.xp - xp} опыта`;
+
+  const mark = (el, done, label) => {
+    el.disabled = done;
+    el.classList.toggle('done', done);
+    el.textContent = done ? 'Готово' : label;
+  };
+  for (const { task, note, button: el } of rows) {
+    const done = isDone(s, task.id, now);
+    mark(el, done, task.ask ? 'Записать' : 'Сделал');
+    if (done && task.ask) { note.textContent = s.notes[task.id]; shown.delete(note); }
+    else paint(note, 'reward', () => reward(task.reward, task.xp));
+  }
+
+  // текст пользователя вставляется только через textContent
+  const planned = s.plans[day(now)];
+  today.title.textContent = planned ? `Со вчера: ${planned}` : 'Задача со вчера';
+  paint(today.note, Boolean(planned), () => (planned ? reward(PLAN_REWARD, PLAN_XP) : 'Запиши сегодня, выполни завтра'));
+  mark(today.button, isDone(s, 'plan', now), 'Сделал');
+  if (!planned) today.button.disabled = true;
+
+  const forTomorrow = s.plans[tomorrow(now)];
+  next.title.textContent = 'План на завтра';
+  next.note.textContent = forTomorrow ?? 'Лучше записать с вечера';
+  next.button.textContent = forTomorrow ? 'Изменить' : 'Записать';
+
+  for (const { item, button: el } of shop) {
+    const why = blocked(s, item.id, now);
+    const combo = item.minutes && s.activity?.place === item.place && !why;
+    el.disabled = Boolean(why);
+    const label = why === 'already' ? 'Идёт' : why === 'place' ? (item.place === 'out' ? 'Вы дома' : 'Вы гуляете')
+      : `${combo ? `Вместе +${COMBO_BONUS}` : 'Купить'} ${icon('coin', 18)}${item.price}`;
+    paint(el, label, () => label);
+  }
+
+  for (const { el, pet, art, note, button: choose } of pets) {
+    const owned = pet.id in s.pets;
+    const petStage = owned ? STAGES.indexOf(stageOf(s.pets[pet.id])) : 3;
+    paint(art, `${pet.id} ${petStage}`, () => petSvg(pet.id, petStage));
+    note.textContent = owned ? STAGES[petStage].name : 'Начнёт с яйца';
+    el.classList.toggle('active', pet.id === s.pet);
+    const label = pet.id === s.pet ? 'Выбран' : owned ? 'Выбрать' : `Открыть ${icon('coin', 18)}${pet.price}`;
+    paint(choose, label, () => label);
+    choose.classList.toggle('done', pet.id === s.pet);
+    choose.disabled = pet.id === s.pet || (!owned && s.coins < pet.price);
+  }
+}
+
+render();
+setInterval(render, 1000);
+document.addEventListener('visibilitychange', render);
+</script>
+</body>
+</html>

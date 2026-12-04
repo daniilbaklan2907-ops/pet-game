@@ -1,0 +1,197 @@
+:root {
+  color-scheme: light dark;
+  --bg: #eef0ff; --card: #fff; --ink: #2b2450; --muted: #676090; --line: #dcdcf5;
+  --primary: #6a49e8; --primary-dark: #4a2fbd; --good: #14804a; --good-bg: #d9f6e6;
+  --hunger: #ff8a2a; --thirst: #1ea7f5; --happiness: #ff4d8a; --xp: #8b6bff;
+}
+/* тёмная тема: по настройке устройства, а внутри Telegram по его теме (data-theme) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #161230; --card: #241f47; --ink: #f4f2ff; --muted: #b3acdb; --line: #393263;
+          --primary: #6f4ee8; --primary-dark: #4f35bd; --good: #6ee7a8; --good-bg: #17402e; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #161230; --card: #241f47; --ink: #f4f2ff; --muted: #b3acdb; --line: #393263;
+          --primary: #6f4ee8; --primary-dark: #4f35bd; --good: #6ee7a8; --good-bg: #17402e; }
+:root[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 440px; padding: 10px 12px 100px; background: var(--bg); color: var(--ink);
+       font: 600 16px/1.35 Nunito, ui-rounded, system-ui, sans-serif; font-variant-numeric: tabular-nums;
+       caret-color: var(--primary); -webkit-tap-highlight-color: transparent; }
+::selection { background: var(--primary); color: #fff; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+h2 { font-size: 18px; font-weight: 900; margin: 20px 4px 10px; }
+small { display: block; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+svg { display: block; }
+
+/* ---------- сцена ---------- */
+#scene { position: relative; height: 330px; border-radius: 28px; overflow: hidden; background: #ffd9b8;
+         box-shadow: 0 8px 20px rgb(0 0 0 / .16); }
+#backdrop, #backdrop svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#scene.dim #backdrop { filter: brightness(.75) saturate(.9); }
+.stage-box { position: absolute; left: 50%; bottom: 10px; width: 236px; height: 260px; translate: -50% 0; }
+.stage-box > * { position: absolute; inset: 0; }
+.stage-box svg { width: 100%; height: 100%; overflow: visible; }
+#pet { border: 0; padding: 0; background: none; cursor: pointer; }
+#props, #fx { pointer-events: none; }
+.chip { position: absolute; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 5px 12px;
+        border-radius: 99px; background: var(--card); font-weight: 900; font-size: 14px;
+        box-shadow: 0 3px 8px rgb(0 0 0 / .18); }
+#stage { top: 12px; left: 12px; }
+#coins { top: 12px; right: 12px; }
+#mood { position: absolute; z-index: 1; top: 52px; left: 50%; translate: -50% 0; margin: 0; width: max-content;
+        max-width: 90%; padding: 6px 14px; border-radius: 16px; background: var(--card); font-weight: 800; font-size: 14px; }
+#mood::after { content: ''; position: absolute; left: calc(50% - 7px); top: 100%; border: 7px solid transparent;
+               border-top-color: var(--card); border-bottom: 0; }
+#timer { margin: 10px 0 0; padding: 10px 14px; border-radius: 16px; background: var(--primary); color: #fff; text-align: center;
+         font-size: 14px; font-weight: 900; }
+#timer[hidden] { display: none; }
+
+/* ---------- шкалы ---------- */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.stat { display: grid; gap: 6px; padding: 10px; border-radius: 18px; background: var(--card); font-size: 13px; }
+.stat span { display: flex; align-items: center; gap: 4px; }
+.stat b { margin-left: auto; font-weight: 900; }
+.stat.low { animation: alarm 1.2s ease-in-out infinite; }
+progress { appearance: none; display: block; width: 100%; height: 10px; border: 0; border-radius: 9px;
+           overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--bar, var(--xp)); border-radius: 9px; }
+progress::-moz-progress-bar { background: var(--bar, var(--xp)); }
+#hunger { --bar: var(--hunger); } #thirst { --bar: var(--thirst); } #happiness { --bar: var(--happiness); }
+.growth { margin-top: 8px; }
+.growth span { color: var(--muted); }
+.growth em { font-style: normal; }
+
+/* ---------- кнопки и карточки ---------- */
+button { font: inherit; font-weight: 900; font-size: 14px; color: var(--ink); cursor: pointer; }
+.btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 96px;
+       min-height: 44px; padding: 8px 14px; border: 0; border-radius: 14px; background: var(--primary); color: #fff;
+       box-shadow: 0 4px 0 var(--primary-dark); }
+.btn:active:enabled { translate: 0 3px; box-shadow: 0 1px 0 var(--primary-dark); }
+.btn:disabled { background: var(--line); color: var(--muted); box-shadow: none; cursor: default; }
+.btn.done { background: var(--good-bg); color: var(--good); }
+.btn.quiet { background: var(--line); color: var(--ink); box-shadow: none; }
+.row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 10px; border-radius: 18px; background: var(--card); }
+.row .text { flex: 1; min-width: 0; }
+.badge { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: #fff; background: #d9531e; }
+#self .badge { background: #6a49e8; }
+.chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.chips svg { margin-left: 4px; } .chips svg:first-child { margin-left: 0; }
+
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 10px 14px; border-radius: 20px;
+        background: var(--card); text-align: center; }
+.card .text { flex: 1; }
+.card .btn { width: 100%; margin-top: 6px; }
+.card.active { outline: 3px solid var(--primary); }
+.card .portrait { width: 110px; height: 121px; }
+.card .portrait svg { width: 100%; height: 100%; }
+
+/* ---------- вкладки ---------- */
+main { display: none; }
+body:has(#tab-tasks:checked) #tasksPanel, body:has(#tab-shop:checked) #shopPanel,
+body:has(#tab-pets:checked) #petsPanel { display: block; }
+nav { position: fixed; z-index: 5; left: 50%; bottom: 10px; translate: -50% 0; width: min(416px, 100% - 24px);
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px; border-radius: 22px;
+      background: var(--card); box-shadow: 0 6px 20px rgb(0 0 0 / .24); margin-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px)); }
+.beta { text-align: center; margin-top: 18px; }
+nav label { position: relative; display: grid; justify-items: center; gap: 2px; padding: 8px 0; border-radius: 16px;
+            font-size: 13px; font-weight: 900; color: var(--muted); cursor: pointer; }
+nav input { position: absolute; opacity: 0; }
+nav label:has(:checked) { background: var(--primary); color: #fff; }
+nav label:has(:focus-visible) { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+/* ---------- окно и всплывающая подсказка ---------- */
+dialog { width: min(340px, calc(100vw - 40px)); padding: 20px; border: 0; border-radius: 24px; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgb(20 10 50 / .6); }
+textarea { width: 100%; margin: 12px 0; padding: 12px; font: inherit; resize: none; border: 2px solid var(--line);
+           border-radius: 14px; background: var(--bg); color: var(--ink); }
+menu { display: flex; justify-content: flex-end; gap: 10px; margin: 0; padding: 0; }
+#toast { position: fixed; z-index: 6; left: 50%; bottom: 100px; translate: -50% 0; width: max-content; max-width: 90%;
+         margin: 0; padding: 10px 18px; border-radius: 16px; background: var(--ink); color: var(--bg); font-weight: 900; }
+#toast:empty { display: none; }
+
+/* ---------- питомец всегда живой ---------- */
+.pet-svg .breathe, .pet-svg .head, .pet-svg .tail, .pet-svg .wing, .pet-svg .ear, .pet-svg .eyes,
+.pet-svg .egg, .pet-svg .hop, .pet-svg .glow { transform-box: fill-box; transform-origin: center; }
+#pet .breathe { transform-origin: bottom; animation: breathe 2.6s ease-in-out infinite; }
+#pet .head { animation: bob 2.6s ease-in-out infinite; }
+#pet .tail { transform-origin: left bottom; animation: wag 1.6s ease-in-out infinite; }
+#pet .wing { transform-origin: right center; animation: flap 1.8s ease-in-out infinite; }
+#pet .ear { transform-origin: bottom; animation: twitch 4.5s ease-in-out infinite; }
+#pet .eyes { animation: blink 4s infinite; }
+#pet .egg { transform-origin: bottom; animation: wobble 3.2s ease-in-out infinite; }
+#pet .glow { animation: glow 2.4s ease-in-out infinite; }
+.pet-svg .eyes-joy, .pet-svg .mouth-open { display: none; }
+
+#scene.joy .eyes-joy { display: inline; }
+#scene.joy .eyes-open, #scene.joy .tear { display: none; }
+#scene.joy .hop { animation: jump .6s ease-in-out 2; }
+#scene.joy .tail { animation-duration: .4s; }
+#scene.eating .mouth-open { display: inline; transform-box: fill-box; transform-origin: center; animation: chew .4s ease-in-out infinite; }
+#scene.eating .mouth-closed { display: none; }
+
+/* поведение во время развлечений */
+#scene.play-ball #pet .hop { animation: jump 1s ease-in-out infinite; }
+#scene.play-park #pet .hop { animation: stroll 2.4s ease-in-out infinite; }
+#scene.play-kite #pet .head { animation: look-up 3s ease-in-out infinite; }
+#scene.play-cartoons #pet .head { animation: watch 3s ease-in-out infinite; }
+#scene.play-blocks #pet .head { animation: watch 1.5s ease-in-out infinite; }
+
+/* ---------- еда и питьё (2.8 с) ---------- */
+#fx g, #fx circle, #fx path, #props g, #props rect, #props circle { transform-box: fill-box; transform-origin: center; }
+.fx-bite { animation: bite 2.8s both; }
+.fx-crumb { animation: crumb .9s ease-in 3 both; }
+.fx-bowl { animation: appear .4s ease-out both; }
+.fx-spoon { animation: spoon .9s ease-in-out 3; }
+.fx-sip { animation: sip 2.8s ease-in-out both; }
+.fx-drop { animation: crumb .8s ease-in 3 both; }
+.fx-straw { animation: flow .5s linear infinite; }
+.fx-squeeze { animation: squeeze .7s ease-in-out 4; }
+
+/* ---------- развлечения ---------- */
+.fx-ball { animation: bounce 1s cubic-bezier(.3, 0, .7, 1) infinite alternate; }
+.fx-butterfly { animation: fly 7s ease-in-out infinite; }
+.fx-flap { animation: wings .25s ease-in-out infinite alternate; }
+.fx-kite { transform-origin: 52px 172px !important; transform-box: view-box !important; animation: sway 3.5s ease-in-out infinite; }
+.fx-screen { animation: tv 2s steps(1) infinite; }
+.fx-toon { animation: toon 1.6s ease-in-out infinite alternate; }
+.fx-note { animation: note 2s ease-out infinite; }
+.fx-block { animation: stack 3.5s ease-in infinite both; }
+.cloud { animation: drift 9s ease-in-out infinite alternate; }
+.sun { animation: glow 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+
+@keyframes breathe { 50% { transform: scale(1.025, .975); } }
+@keyframes bob { 50% { transform: translateY(2.5px); } }
+@keyframes wag { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(9deg); } }
+@keyframes flap { 50% { transform: rotate(10deg); } }
+@keyframes twitch { 0%, 86%, 100% { transform: none; } 90% { transform: rotate(-7deg); } 95% { transform: rotate(4deg); } }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
+@keyframes wobble { 0%, 60%, 100% { transform: none; } 68% { transform: rotate(-5deg); } 76% { transform: rotate(4deg); } 84% { transform: rotate(-2deg); } }
+@keyframes glow { 50% { transform: scale(1.08); opacity: .45; } }
+@keyframes jump { 50% { transform: translateY(-20px); } }
+@keyframes chew { 50% { transform: scaleY(.35); } }
+@keyframes stroll { 25% { transform: translate(-14px, -6px) rotate(-3deg); } 50% { transform: none; } 75% { transform: translate(14px, -6px) rotate(3deg); } }
+@keyframes look-up { 50% { transform: translateY(-3px) rotate(-9deg); } }
+@keyframes watch { 50% { transform: translateY(2px) rotate(7deg); } }
+@keyframes appear { from { transform: scale(0); } }
+@keyframes bite { 0% { transform: translateY(70px) scale(.6); } 20%, 35% { transform: none; } 45%, 60% { transform: scale(.72); } 70%, 85% { transform: scale(.45); } 100% { transform: scale(0); } }
+@keyframes crumb { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; transform: translateY(48px); } }
+@keyframes spoon { 0%, 100% { transform: translateY(var(--drop)); } 45%, 60% { transform: none; } }
+@keyframes sip { 0% { transform: translateY(70px); } 20% { transform: none; } 35%, 85% { transform: translateX(-6px) rotate(-48deg); } 100% { transform: translateY(70px); } }
+@keyframes flow { to { stroke-dashoffset: 15; } }
+@keyframes squeeze { 50% { transform: scale(.86, 1.06); } }
+@keyframes bounce { from { transform: translateY(-80px) rotate(-90deg); } 90% { transform: translateY(0) rotate(40deg) scale(1); } to { transform: translateY(4px) rotate(60deg) scale(1.1, .85); } }
+@keyframes fly { 25% { transform: translate(70px, -26px); } 50% { transform: translate(120px, 20px); } 75% { transform: translate(40px, 34px); } }
+@keyframes wings { to { transform: scaleX(.4); } }
+@keyframes sway { 50% { transform: rotate(11deg); } }
+@keyframes tv { 33% { fill: #ffb3d1; } 66% { fill: #b9f59a; } }
+@keyframes toon { to { transform: translate(26px, -8px); } }
+@keyframes note { from { opacity: 1; } to { opacity: 0; transform: translate(10px, -34px); } }
+@keyframes stack { 0% { opacity: 0; transform: translateY(-70px); } 18%, 82% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translate(10px, 20px) rotate(30deg); } }
+@keyframes drift { to { transform: translateX(40px); } }
+@keyframes alarm { 50% { box-shadow: 0 0 0 3px var(--bar-alarm, #ff6a3d); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
+  .fx-crumb, .fx-drop { opacity: 0; }
+}
