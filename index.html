@@ -5,20 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Питомец-тренер</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
+<section id="guide" hidden aria-label="Как играть">
+  <div id="slides"></div>
+  <div id="dots" aria-hidden="true"></div>
+  <menu><button type="button" class="btn quiet" id="guideBack">Назад</button><button type="button" class="btn" id="guideNext">Далее</button></menu>
+  <button type="button" class="skip" id="guideSkip">Пропустить</button>
+</section>
+
+<section id="start" hidden>
+  <h1>Выбери первого питомца</h1>
+  <p>Он начнёт с яйца. Остальных можно открыть позже за монеты.</p>
+  <div class="grid" id="starters"></div>
+</section>
+
 <div id="scene">
   <div id="backdrop"></div>
-  <span class="chip" id="stage"></span>
-  <span class="chip" id="coins" title="Монеты"></span>
+  <button type="button" class="chip" id="stage" title="Дать имя"><span id="stageText"></span><span aria-hidden="true">✎</span></button>
+  <div class="corner"><button type="button" class="chip" id="help" aria-label="Как играть">?</button><span class="chip" id="coins" title="Монеты"></span></div>
   <p id="mood" aria-live="polite"></p>
   <div class="stage-box">
     <button id="pet" type="button"></button>
     <div id="props"></div>
     <div id="fx"></div>
+    <div id="hearts" aria-hidden="true"></div>
+    <div id="zzz" aria-hidden="true"><span>Z</span><span>z</span><span>z</span></div>
   </div>
 </div>
 <p id="timer" hidden></p>
@@ -38,17 +53,41 @@
   <h2>Еда и напитки</h2><div class="grid" id="food"></div>
   <h2>Гулять</h2><div class="grid" id="out"></div>
   <h2>Дома</h2><div class="grid" id="home"></div>
+  <h2>Комнаты</h2><div class="grid" id="rooms"></div>
 </main>
-<main id="petsPanel"><h2>Твои питомцы</h2><div class="grid" id="pets"></div></main>
+<main id="clothesPanel">
+  <h2>Голова</h2><div class="grid" id="wear-head"></div>
+  <h2>Лицо</h2><div class="grid" id="wear-face"></div>
+  <h2>Шея</h2><div class="grid" id="wear-neck"></div>
+  <h2>Костюмы</h2><div class="grid" id="wear-costume"></div>
+</main>
+<main id="petsPanel"><h2>Твои питомцы</h2><div class="grid" id="pets"></div>
+  <h2>Окрас</h2><div class="grid" id="coats"></div></main>
 <small class="beta">Тестовая версия: прогресс может сброситься</small>
 
 <nav>
   <label><input type="radio" name="tab" id="tab-tasks" checked><span data-glyph="plan"></span>Задания</label>
   <label><input type="radio" name="tab" id="tab-shop"><span data-glyph="shop"></span>Магазин</label>
+  <label><input type="radio" name="tab" id="tab-clothes"><span data-glyph="hanger"></span>Одежда</label>
   <label><input type="radio" name="tab" id="tab-pets"><span data-glyph="paw"></span>Питомцы</label>
 </nav>
 
 <p id="toast" role="status"></p>
+
+<dialog id="confirm">
+  <div id="confirmArt"></div>
+  <h3 id="confirmText"></h3>
+  <p id="confirmNote"></p>
+  <form method="dialog"><menu><button class="btn quiet" value="cancel">Отмена</button><button class="btn" value="ok" id="confirmOk"></button></menu></form>
+</dialog>
+
+<dialog id="about">
+  <h3 id="aboutName"></h3>
+  <p id="aboutText"></p>
+  <ol class="stages" id="aboutStages"></ol>
+  <p id="aboutNext"></p>
+  <form method="dialog"><menu><button class="btn">Понятно</button></menu></form>
+</dialog>
 
 <dialog id="dialog">
   <form method="dialog">
@@ -59,8 +98,8 @@
 </dialog>
 
 <script type="module">
-import { TASKS, SHOP, STAGES, PETS, PLAN_REWARD, PLAN_XP, MIN_NOTE, COMBO_BONUS, newState, restore, xpOf, tick,
-         doTask, buy, blocked, itemOf, activityReward, newer, isDone, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
+import { TASKS, SHOP, STAGES, PETS, PLAN_REWARD, PLAN_XP, MIN_NOTE, COMBO_BONUS, DECAY_PER_HOUR, newState, restore, xpOf, tick,
+         doTask, buy, blocked, itemOf, activityReward, newer, CLOTHES, outfitOf, toggleWear, buyClothing, ROOMS, chooseRoom, sceneOf, renamePet, nameOf, NAME_MAX, COATS, coatOf, setCoat, STARTERS, chooseStarter, isDone, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
 import { petSvg, icon, glyph, eatFx, fxSvg, PLAY_FX, SCENES } from './art.js';
 
 const KEY = 'pet-v1';
@@ -141,6 +180,18 @@ function pulse(cls, ms) {
 }
 const joy = () => pulse('joy', 1200);
 
+// Живость: моргает в случайные моменты, иногда показывает привычку своего вида.
+const busy = () => state.activity || /\b(joy|eating|habit|face-\w+|petting|hug|waking|dozing|walking|lying)\b/.test($('scene').className);
+(function blink() {
+  pulse('blink', 180);
+  if (Math.random() < 0.25) setTimeout(() => pulse('blink', 180), 320);
+  setTimeout(blink, 1800 + Math.random() * 4500);
+})();
+(function habit() {
+  if (!busy() && xpOf(state) >= STAGES[1].xp) pulse('habit', 2600);
+  setTimeout(habit, 9000 + Math.random() * 9000);
+})();
+
 function toast(text) {
   $('toast').textContent = text;
   clearTimeout(timers.toast);
@@ -149,15 +200,44 @@ function toast(text) {
 
 const finish = (next) => { if (apply(next)) joy(); };
 
-function sure(question, yes) {
-  if (has('6.2')) tg.showConfirm(question, (ok) => { if (ok) yes(); });
-  else if (confirm(question)) yes();
+// Окно подтверждения: yes() вызывается только по кнопке ok. Закрытие и Esc ничего не делают.
+// Слушаем само нажатие, а не событие close: оно приходит с задержкой.
+function sure(question, yes, { art = '', price, note = '', ok = 'Купить' } = {}) {
+  const dialog = $('confirm');
+  $('confirmArt').innerHTML = art;
+  $('confirmText').textContent = question;
+  $('confirmNote').textContent = [note, price && `Цена: ${price}. Останется монет: ${state.coins - price}.`].filter(Boolean).join(' ');
+  $('confirmOk').textContent = ok;
+  $('confirmOk').onclick = () => yes();
+  dialog.showModal();
 }
 
-function purchase(item) {
+// Описание животного и его стадии: ещё не достигнутые показаны силуэтом.
+function about(pet) {
+  const owned = pet.id in state.pets;
+  const xp = owned ? state.pets[pet.id] : 0;
+  const reached = STAGES.indexOf(stageOf(xp));
+  const next = STAGES[reached + 1];
+  const coat = coatOf(state, pet.id);
+  $('aboutName').textContent = owned ? nameOf(state, pet.id) : pet.name;
+  $('aboutText').textContent = pet.about;
+  // у ещё не открытого питомца цветное только яйцо
+  $('aboutStages').innerHTML = STAGES.map((stage, i) =>
+    `<li class="${i > reached ? 'future' : ''}">${petSvg(pet.id, i, { coat })}<small>${stage.name}</small></li>`).join('');
+  $('aboutNext').textContent = !owned ? 'Растить начнёшь с яйца.'
+    : next ? `Дальше: ${next.name.toLowerCase()}, ещё ${next.xp - xp} опыта.` : 'Питомец уже взрослый.';
+  $('about').showModal();
+}
+
+function purchase(item, note) {
+  sure(`Купить «${item.name}»?`, () => buyItem(item), { art: icon(item.id, 96), price: item.price, note: `${note}.` });
+}
+
+function buyItem(item) {
   if (!apply(buy(state, item.id, Date.now()))) return;
   scrollTo({ top: 0, behavior: 'smooth' });
   if (item.minutes) {
+    pulse('face-wow', 700);
     joy();
     toast(`${item.name}: начали!`);
     return;
@@ -166,21 +246,28 @@ function purchase(item) {
   $('fx').innerHTML = fxSvg(eatFx(item.id, stage));
   pulse('eating', 2800);
   clearTimeout(timers.fx);
-  timers.fx = setTimeout(() => { $('fx').innerHTML = ''; joy(); }, 2800);
+  timers.fx = setTimeout(() => {
+    $('fx').innerHTML = '';
+    pulse('face-yum', 1400);
+    timers.love = setTimeout(() => { pulse('face-love', 1600); joy(); hearts(2); }, 1400);
+  }, 2800);
 }
 
 // Всплывающее окно: вызывает onSave(текст), только если нажали «Сохранить».
-function ask(question, onSave, text = '') {
+function ask(question, onSave, text = '', { min = MIN_NOTE, max = 200, rows = 3 } = {}) {
   const dialog = $('dialog'), note = $('note');
   $('question').textContent = question;
-  note.value = text;
+  Object.assign(note, { maxLength: max, rows, value: text });
   note.oninput = () => note.setCustomValidity(
-    note.value.trim().length < MIN_NOTE ? `Напиши хотя бы ${MIN_NOTE} символа` : '');
+    note.value.trim().length < min ? `Напиши хотя бы ${min} симв.` : '');
   note.oninput();
   dialog.returnValue = '';
   dialog.onclose = () => { if (dialog.returnValue === 'ok') onSave(note.value); };
   dialog.showModal();
 }
+
+$('stage').onclick = () => ask('Как зовут питомца?', (name) => finish(renamePet(state, name)),
+  nameOf(state), { min: 1, max: NAME_MAX, rows: 1 });
 
 // Строка или карточка: картинка, название, подпись и кнопка.
 function block(parent, className, id, art, onclick) {
@@ -210,21 +297,131 @@ const next = row('self', 'next', () => ask('Что сделаешь завтра
 const STAT_NAMES = { hunger: 'сытость', thirst: 'вода', happiness: 'счастье' };
 const duration = (minutes) => (minutes === 60 ? '1 час' : `${minutes} мин`);
 const shop = SHOP.map((item) => {
-  const r = block(item.place ?? 'food', 'card', item.id, icon(item.id, 64), () => purchase(item));
+  const r = block(item.place ?? 'food', 'card', item.id, icon(item.id, 64), () => purchase(item, r.note.textContent));
   r.title.textContent = item.name;
   r.note.textContent = Object.entries(item.add).map(([stat, n]) => `${STAT_NAMES[stat]} +${n}`).join(', ')
     + (item.minutes ? ` · ${duration(item.minutes)}` : '');
   return { item, ...r };
 });
 
+const rooms = ROOMS.map((room) => {
+  const r = block('rooms', 'card', room.id, `<span class="preview">${SCENES[room.id]}</span>`, () => {
+    const choose = () => {
+      finish(chooseRoom(state, room.id));
+      scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    if (state.rooms.includes(room.id)) choose();
+    else sure(`Купить «${room.name}»?`, choose, { art: `<span class="preview">${SCENES[room.id]}</span>`, price: room.price });
+  });
+  r.title.textContent = room.name;
+  return { room, ...r };
+});
+
 const pets = PETS.map((pet) => {
   const r = block('pets', 'card', pet.id, '<span class="portrait"></span>', () => {
     const choose = () => finish(choosePet(state, pet.id));
     if (pet.id in state.pets) choose();
-    else sure(`Открыть питомца «${pet.name}» за ${pet.price} монет?`, choose);
+    else sure(`Открыть питомца «${pet.name}»?`, choose,
+      { art: petSvg(pet.id, 3), price: pet.price, note: 'Начнёт с яйца.', ok: 'Открыть' });
   });
   r.title.textContent = pet.name;
+  const info = Object.assign(document.createElement('button'), { type: 'button', className: 'btn quiet', textContent: 'О питомце' });
+  info.onclick = () => about(pet);
+  r.button.before(info);
   return { pet, ...r };
+});
+
+// Инструкция «Как играть»: сама при первом запуске, потом по кнопке «?». Числа берутся из правил игры.
+const tasksXp = TASKS.reduce((sum, t) => sum + t.xp, 0);
+let hatchDay = 1;
+while (hatchDay * tasksXp + (hatchDay - 1) * PLAN_XP < STAGES[1].xp) hatchDay++;
+const minutes = SHOP.filter((i) => i.minutes).map((i) => i.minutes);
+const fastest = { hunger: 'сытость', thirst: 'вода', happiness: 'счастье' }[Object.entries(DECAY_PER_HOUR).sort((a, b) => b[1] - a[1])[0][0]];
+const guidePet = (id, stage, cls = '') => `<span class="pet ${cls}">${petSvg(id, stage)}</span>`;
+const GUIDE = [
+  { art: guidePet('cat', 2) + guidePet('bunny', 1), title: 'Привет!',
+    text: ['Это Питомец-тренер. Ты делаешь настоящие полезные дела, а твой питомец за это растёт.', 'Сейчас покажу, как тут всё устроено. Листай вбок или жми «Далее».'] },
+  { art: `<span class="badge">${glyph('squats')}</span>${icon('coin', 72)}${icon('star', 72)}`, title: 'Задания',
+    text: ['Во вкладке «Задания» есть спорт и саморазвитие. Каждое задание можно сделать раз в день, за него дают монеты и опыт.',
+      'Всё на честность: телефон не видит твои шаги. Где есть вопрос, коротко напиши, что сделал.'] },
+  { art: `<span class="badge plan">${glyph('plan')}</span>${icon('coin', 72)}`, title: 'План на завтра',
+    text: [`Запиши дело сегодня и сделай его завтра: получишь +${PLAN_REWARD} монет и +${PLAN_XP} опыта.`, 'Если завтра не сделаешь, план сгорит.'] },
+  { art: `${icon('hunger', 72)}${icon('thirst', 72)}${icon('happiness', 72)}`, title: 'Забота',
+    text: [`Сытость, вода и счастье понемногу падают сами, быстрее всего ${fastest}.`, 'Еду и напитки покупай в «Магазине» за монеты, они действуют сразу.',
+      'Питомец не умирает, но грустит, если о нём забыть.'] },
+  { art: `${icon('park', 72)}${icon('ball', 72)}${icon('cartoons', 72)}`, title: 'Развлечения',
+    text: [`Прогулки и игры идут по-настоящему, от ${Math.min(...minutes)} до ${Math.max(...minutes)} минут. Счастье прибавится в конце.`,
+      `Занятия из одного места можно совмещать: улицу с улицей, дом с домом. Каждое добавленное даёт ещё +${COMBO_BONUS} счастья.`] },
+  { art: STAGES.map((_, i) => guidePet('cat', i, 'small')).join(''), title: 'Рост',
+    text: [`Опыт растит питомца: ${STAGES.map((s) => s.name.toLowerCase()).join(' → ')}.`,
+      `За день вместе с планом можно набрать до ${tasksXp + PLAN_XP} опыта, поэтому яйцо вылупится не раньше ${hatchDay}-го дня. Главное не бросать!`] },
+  { art: `<span class="preview">${SCENES.treehouse}</span>`, title: 'Твой стиль',
+    text: ['Покупай одежду и комнаты, меняй окрас, это бесплатно. Чтобы дать питомцу имя, нажми на плашку с именем.',
+      'Новых питомцев открывай во вкладке «Питомцы». У каждого свой опыт.'] },
+  { art: guidePet('dog', 2) + icon('happiness', 56), title: 'Поиграй с ним',
+    text: ['Нажми на питомца, и полетят сердечки. Нажимай быстро, чтобы пощекотать. Проведи пальцем, чтобы погладить. Подержи палец, и будут обнимашки.',
+      'Ночью питомец засыпает. Эту инструкцию можно открыть снова кнопкой «?».'] },
+];
+let guideOpen = false;
+const slides = $('slides');
+slides.innerHTML = GUIDE.map(({ art, title, text }) =>
+  `<article class="slide"><div class="art">${art}</div><h1>${title}</h1>${text.map((t) => `<p>${t}</p>`).join('')}</article>`).join('');
+$('dots').innerHTML = GUIDE.map(() => '<i></i>').join('');
+const slideAt = () => Math.round(slides.scrollLeft / (slides.clientWidth || 1));
+function showSlide() {
+  const i = slideAt();
+  [...$('dots').children].forEach((dot, k) => dot.classList.toggle('on', k === i));
+  $('guideBack').disabled = i === 0;
+  $('guideNext').textContent = i === GUIDE.length - 1 ? 'Начать!' : 'Далее';
+}
+const goSlide = (i) => slides.scrollTo({ left: i * slides.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+function closeGuide() {
+  guideOpen = false;
+  if (!apply(state.guided ? null : { ...state, guided: true })) render();
+  scrollTo(0, 0);
+}
+slides.onscroll = showSlide;
+$('guideBack').onclick = () => goSlide(slideAt() - 1);
+$('guideNext').onclick = () => (slideAt() < GUIDE.length - 1 ? goSlide(slideAt() + 1) : closeGuide());
+$('guideSkip').onclick = closeGuide;
+$('help').onclick = () => {
+  guideOpen = true;
+  render();
+  slides.scrollLeft = 0;
+  showSlide();
+  scrollTo(0, 0);
+};
+
+// первый запуск: выбор питомца
+for (const pet of PETS.filter((p) => STARTERS.includes(p.id))) {
+  const r = block('starters', 'card', pet.id, '<span class="portrait"></span>', () => {
+    sure(`Начать с питомцем «${pet.name}»?`, () => {
+      finish(chooseStarter(state, pet.id, Date.now()));
+      scrollTo(0, 0);
+    }, { art: petSvg(pet.id, 3), note: `${pet.about} Появится яйцо.`, ok: 'Выбрать' });
+  });
+  r.title.textContent = pet.name;
+  r.button.textContent = 'Выбрать';
+  r.art.innerHTML = petSvg(pet.id, 3);
+}
+
+// три карточки окраса, их содержимое зависит от выбранного питомца
+const coats = [0, 1, 2].map((i) => block('coats', 'card', `coat-${i}`, '<span class="portrait"></span>', () => {
+  finish(setCoat(state, COATS[state.pet][i].id));
+  scrollTo({ top: 0, behavior: 'smooth' });
+}));
+
+const clothes = CLOTHES.map((cloth) => {
+  const r = block(`wear-${cloth.slot}`, 'card', cloth.id, '<span class="portrait"></span>', () => {
+    if (state.wardrobe.includes(cloth.id)) { finish(toggleWear(state, cloth.id)); return; }
+    const stage = STAGES.indexOf(stageOf(xpOf(state))) || 3;
+    sure(`Купить «${cloth.name}»?`, () => {
+      finish(buyClothing(state, cloth.id));
+      scrollTo({ top: 0, behavior: 'smooth' });
+    }, { art: petSvg(state.pet, stage, { outfit: { [cloth.slot]: cloth.id }, coat: coatOf(state) }), price: cloth.price });
+  });
+  r.title.textContent = cloth.name;
+  return { cloth, ...r };
 });
 
 // постоянные картинки интерфейса
@@ -233,11 +430,97 @@ const line = (body) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="no
 const NAV = {
   plan: glyph('plan'),
   shop: line('<path d="M5 8h14l-1 13H6ZM9 10V6a3 3 0 0 1 6 0v4"/>'),
+  hanger: line('<path d="M12 8V7a2.500 2.500 0 1 0-2.500-2.500M12 8 3 15.500a1.500 1.500 0 0 0 1 2.500h16a1.500 1.500 0 0 0 1-2.500Z"/>'),
   paw: line('<ellipse cx="12" cy="16" rx="5" ry="4"/><circle cx="5" cy="11" r="2"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="19" cy="11" r="2"/>'),
 };
 for (const el of document.querySelectorAll('[data-glyph]')) el.innerHTML = NAV[el.dataset.glyph];
 
-$('pet').onclick = joy;
+// ---------- касания ----------
+// Нажал: сердечки. Часто жмёшь: щекотно. Водишь пальцем: гладишь. Держишь: обнимашки. Минуту не трогаешь: дремлет.
+const pet = $('pet'), scene = $('scene');
+const hatched = () => xpOf(state) >= STAGES[1].xp;
+let press = null, taps = [], idleAt = Date.now();
+
+function hearts(n) {
+  $('hearts').innerHTML = Array.from({ length: n }, (_, i) =>
+    `<span style="--x:${Math.round((i - (n - 1) / 2) * 30 + Math.random() * 16 - 8)}px;--d:${i * 0.1}s;--r:${Math.round(Math.random() * 40 - 20)}deg">${icon('happiness', 26)}</span>`).join('');
+  clearTimeout(timers.hearts);
+  timers.hearts = setTimeout(() => { $('hearts').innerHTML = ''; }, 1800);
+}
+
+// любое касание будит; true, если питомец спал
+function awake() {
+  idleAt = Date.now();
+  if (!scene.classList.contains('dozing')) return false;
+  scene.classList.remove('dozing');
+  pulse('waking', 1800);
+  return true;
+}
+
+// глаза следят за пальцем (и за мышкой)
+function look(e) {
+  const r = pet.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height * 0.42);
+  const k = 3.2 / Math.max(Math.hypot(dx, dy), 40);
+  pet.style.setProperty('--lx', `${(dx * k).toFixed(2)}px`);
+  pet.style.setProperty('--ly', `${(dy * k).toFixed(2)}px`);
+  clearTimeout(timers.look);
+  timers.look = setTimeout(() => { pet.style.setProperty('--lx', '0px'); pet.style.setProperty('--ly', '0px'); }, 2500);
+}
+addEventListener('pointermove', look);
+addEventListener('pointerdown', (e) => { look(e); if (e.target.closest('#pet') === null) awake(); });
+
+pet.addEventListener('pointerdown', (e) => {
+  press = { x: e.clientX, y: e.clientY, moved: 0, woke: awake(), heart: 0 };
+  clearTimeout(timers.hold);
+  timers.hold = setTimeout(() => {
+    if (!press || press.moved > 20 || !hatched()) return;
+    press.long = true;
+    pulse('hug', 1800);
+    hearts(5);
+  }, 600);
+});
+pet.addEventListener('pointermove', (e) => {
+  if (!press) return;
+  press.moved += Math.hypot(e.clientX - press.x, e.clientY - press.y);
+  press.x = e.clientX;
+  press.y = e.clientY;
+  if (press.moved < 40 || !hatched()) return;
+  clearTimeout(timers.hold);
+  pulse('petting', 900);
+  if (Date.now() - press.heart > 700) { press.heart = Date.now(); hearts(1); }
+});
+// клик приходит сразу после отпускания, поэтому press сбрасываем чуть позже
+addEventListener('pointerup', () => { clearTimeout(timers.hold); setTimeout(() => { press = null; }); });
+
+pet.onclick = () => {
+  if (press && (press.woke || press.long || press.moved >= 40)) return;
+  const now = Date.now();
+  taps = [...taps.filter((t) => now - t < 1200), now];
+  if (taps.length >= 4 && hatched()) {
+    pulse('face-laugh', 1400);
+    hearts(2);
+    return;
+  }
+  hearts(3);
+  joy();
+};
+
+// сам ходит по комнате, иногда ложится; дремлет, если долго не трогать
+(function wander() {
+  setTimeout(wander, 12000 + Math.random() * 12000);
+  if (busy() || !hatched() || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.querySelector('.stage-box');
+  const from = parseFloat(box.style.getPropertyValue('--wx')) || 0;
+  const to = Math.random() < 0.3 ? 0 : Math.round((Math.random() * 2 - 1) * 70);
+  if (Math.abs(to - from) < 24) { pulse('lying', 6000); return; }
+  box.style.setProperty('--wx', `${to}px`);
+  scene.style.setProperty('--dir', to < from ? -1 : 1);
+  pulse('walking', 2400);
+})();
+setInterval(() => {
+  if (Date.now() - idleAt > 60000 && !busy() && hatched()) scene.classList.add('dozing');
+}, 5000);
 
 function mood(s) {
   if (s.thirst < 30) return 'Хочу пить!';
@@ -267,19 +550,33 @@ function render() {
   const xp = xpOf(s);
   const stage = stageOf(xp);
   const stageIndex = STAGES.indexOf(stage);
-  const petName = PETS.find((p) => p.id === s.pet).name;
+  const petName = nameOf(s);
   const nextStage = STAGES[stageIndex + 1];
+  $('guide').hidden = s.guided && !guideOpen;
+  $('start').hidden = s.started || !$('guide').hidden;
+  if (!$('guide').hidden) showSlide();
   const sad = Math.min(s.hunger, s.thirst, s.activity ? 100 : s.happiness) < 30;
   const ratio = nextStage ? (xp - stage.xp) / (nextStage.xp - stage.xp) : 1;
   const crack = stageIndex ? 0 : [0.3, 0.6, 0.85].filter((t) => ratio >= t).length;
   const ids = s.activity?.ids ?? [];
-  const place = s.activity?.place === 'out' ? 'park' : 'room';
+  const place = sceneOf(s);
 
-  $('stage').textContent = `${petName} · ${stage.name.toLowerCase()}`;
+  $('stageText').textContent = `${petName} · ${stage.name.toLowerCase()}`;
   paint($('coins'), s.coins, () => `${icon('coin', 20)}${s.coins}`);
-  paint($('pet'), `${s.pet} ${stageIndex} ${sad} ${crack}`, () => petSvg(s.pet, stageIndex, { sad, crack }));
+  const outfit = outfitOf(s);
+  const coat = coatOf(s);
+  paint($('pet'), `${s.pet} ${stageIndex} ${sad} ${crack} ${coat} ${JSON.stringify(outfit)}`,
+    () => petSvg(s.pet, stageIndex, { sad, crack, outfit, coat }));
   $('pet').ariaLabel = `${petName}, ${stage.name.toLowerCase()}. Погладить`;
   $('mood').textContent = mood(s);
+  $('pet').dataset.kind = s.pet;
+  // что питомцу сейчас нужнее всего, видно по мордочке
+  const need = s.activity ? '' : s.thirst < 40 ? 'water' : s.hunger < 40 ? 'food' : s.happiness < 40 ? 'fun'
+    : Math.min(s.hunger, s.thirst, s.happiness) >= 80 ? 'content' : '';
+  for (const n of ['food', 'water', 'fun']) $('scene').classList.toggle(`need-${n}`, need === n);
+  $('scene').classList.toggle('content', need === 'content');
+  const hour = new Date(now).getHours();
+  $('scene').classList.toggle('night', hour >= 22 || hour < 7);
 
   paint($('backdrop'), place, () => SCENES[place]);
   paint($('props'), ids.join(), () => (ids.length ? fxSvg(ids.map((id) => PLAY_FX[id]).join('')) : ''));
@@ -329,15 +626,50 @@ function render() {
     const why = blocked(s, item.id, now);
     const combo = item.minutes && s.activity?.place === item.place && !why;
     el.disabled = Boolean(why);
-    const label = why === 'already' ? 'Идёт' : why === 'place' ? (item.place === 'out' ? 'Вы дома' : 'Вы гуляете')
+    const label = why === 'already' ? 'Идёт' : why === 'walk' ? 'Уже гуляете' : why === 'place' ? (item.place === 'out' ? 'Вы дома' : 'Вы гуляете')
       : `${combo ? `Вместе +${COMBO_BONUS}` : 'Купить'} ${icon('coin', 18)}${item.price}`;
     paint(el, label, () => label);
   }
 
-  for (const { el, pet, art, note, button: choose } of pets) {
+  for (const { el, room, note, button: put } of rooms) {
+    const owned = s.rooms.includes(room.id);
+    const current = s.room === room.id;
+    note.textContent = current && s.activity?.place === 'out' ? 'Увидишь после прогулки' : '';
+    el.classList.toggle('active', current);
+    const label = current ? 'Стоит' : owned ? 'Поставить' : `Купить ${icon('coin', 18)}${room.price}`;
+    paint(put, label, () => label);
+    put.disabled = current || (!owned && s.coins < room.price);
+  }
+
+  // на карточке одежды текущий питомец в этой вещи; пока он яйцо, показываем взрослого
+  for (const { el, cloth, art, note, button: wear } of clothes) {
+    const owned = s.wardrobe.includes(cloth.id);
+    const worn = outfit[cloth.slot] === cloth.id;
+    paint(art, `${s.pet} ${stageIndex} ${coat}`, () => petSvg(s.pet, stageIndex || 3, { outfit: { [cloth.slot]: cloth.id }, coat }));
+    note.textContent = stageIndex ? (owned ? 'Есть в гардеробе' : '') : 'Наденет после вылупления';
+    el.classList.toggle('active', worn);
+    const label = worn ? 'Снять' : owned ? 'Надеть' : `Купить ${icon('coin', 18)}${cloth.price}`;
+    paint(wear, label, () => label);
+    wear.disabled = !owned && s.coins < cloth.price;
+  }
+
+  for (const [i, { el, title, art, note, button: pick }] of coats.entries()) {
+    const { id, name } = COATS[s.pet][i];
+    title.textContent = name;
+    paint(art, `${s.pet} ${stageIndex} ${id}`, () => petSvg(s.pet, stageIndex || 3, { coat: id }));
+    note.textContent = stageIndex ? '' : 'Виден после вылупления';
+    el.classList.toggle('active', id === coat);
+    pick.textContent = id === coat ? 'Выбран' : 'Выбрать';
+    pick.disabled = id === coat;
+  }
+
+  for (const { el, pet, title, art, note, button: choose } of pets) {
     const owned = pet.id in s.pets;
+    const name = nameOf(s, pet.id);
+    title.textContent = name === pet.name ? name : `${name} (${pet.name.toLowerCase()})`;
     const petStage = owned ? STAGES.indexOf(stageOf(s.pets[pet.id])) : 3;
-    paint(art, `${pet.id} ${petStage}`, () => petSvg(pet.id, petStage));
+    paint(art, `${pet.id} ${petStage} ${coatOf(s, pet.id)} ${JSON.stringify(outfitOf(s, pet.id))}`,
+      () => petSvg(pet.id, petStage, { outfit: outfitOf(s, pet.id), coat: coatOf(s, pet.id) }));
     note.textContent = owned ? STAGES[petStage].name : 'Начнёт с яйца';
     el.classList.toggle('active', pet.id === s.pet);
     const label = pet.id === s.pet ? 'Выбран' : owned ? 'Выбрать' : `Открыть ${icon('coin', 18)}${pet.price}`;
