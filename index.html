@@ -48,6 +48,8 @@
 <main id="tasksPanel">
   <h2>Спорт</h2><div id="sport"></div>
   <h2>Саморазвитие</h2><div id="self"></div>
+  <label class="row remind" id="remindRow" hidden><span class="text">🔔 Напоминания<small>Бот напишет, если питомцу плохо. Не больше 2 в день, ночью нет.</small></span>
+    <input type="checkbox" role="switch" id="remind"></label>
 </main>
 <main id="shopPanel">
   <h2>Еда и напитки</h2><div class="grid" id="food"></div>
@@ -99,10 +101,14 @@
 
 <script type="module">
 import { TASKS, SHOP, STAGES, PETS, PLAN_REWARD, PLAN_XP, MIN_NOTE, COMBO_BONUS, DECAY_PER_HOUR, newState, restore, xpOf, tick,
-         doTask, buy, blocked, itemOf, activityReward, newer, CLOTHES, outfitOf, toggleWear, buyClothing, ROOMS, chooseRoom, sceneOf, renamePet, nameOf, NAME_MAX, COATS, coatOf, setCoat, STARTERS, chooseStarter, isDone, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
+         doTask, buy, blocked, itemOf, activityReward, newer, CLOTHES, outfitOf, toggleWear, buyClothing, ROOMS, chooseRoom, sceneOf, renamePet, nameOf, NAME_MAX, COATS, coatOf, setCoat, STARTERS, chooseStarter, isDone, forServer, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
 import { petSvg, icon, glyph, eatFx, fxSvg, PLAY_FX, SCENES } from './art.js';
 
-const KEY = 'pet-v1';
+// Режим разработчика: только на своём компьютере (localhost/?dev), в отдельном сохранении.
+const DEV = location.hostname === 'localhost' && new URLSearchParams(location.search).has('dev');
+const KEY = DEV ? 'pet-dev' : 'pet-v1';
+const unlockAll = (s) => ({ ...s, coins: 99999, wardrobe: CLOTHES.map((c) => c.id), rooms: ROOMS.map((r) => r.id),
+  pets: Object.fromEntries(PETS.map((p) => [p.id, Math.max(s.pets[p.id] ?? 0, STAGES.at(-1).xp)])) });
 const $ = (id) => document.getElementById(id);
 
 // Вне Telegram скрипт тоже создаёт объект WebApp, но с platform 'unknown'.
@@ -151,10 +157,23 @@ async function load() {
 }
 
 let state = await load();
+if (DEV) state = unlockAll(state);
+
+// Напоминания: состояние уходит на сервер только у тех, кто их включил.
+const SERVER = 'https://pet-server.daniilbaklan2907.workers.dev';
+let syncTimer;
+function syncServer(was) {
+  if (!SERVER || !tg?.initData || !(state.remind || was)) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => fetch(`${SERVER}/sync`, { method: 'POST', body: JSON.stringify({
+    initData: tg.initData, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, state: forServer(state) }) }).catch(() => {}), 2000);
+}
 
 function apply(next) {
   if (!next) return false;
-  state = { ...next, savedAt: Date.now() };
+  const was = state.remind;
+  state = { ...(DEV ? unlockAll(next) : next), savedAt: Date.now() };
+  syncServer(was);
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* приватный режим */ }
   writeCloud(state);
   render();
@@ -384,6 +403,12 @@ slides.onscroll = showSlide;
 $('guideBack').onclick = () => goSlide(slideAt() - 1);
 $('guideNext').onclick = () => (slideAt() < GUIDE.length - 1 ? goSlide(slideAt() + 1) : closeGuide());
 $('guideSkip').onclick = closeGuide;
+$('remindRow').hidden = !(SERVER && has('6.9'));
+$('remind').onchange = (e) => {
+  if (!e.target.checked) return apply({ ...state, remind: false });
+  e.target.checked = false;
+  tg.requestWriteAccess((allowed) => allowed && apply({ ...state, remind: true }));
+};
 $('help').onclick = () => {
   guideOpen = true;
   render();
@@ -553,6 +578,7 @@ function render() {
   const petName = nameOf(s);
   const nextStage = STAGES[stageIndex + 1];
   $('guide').hidden = s.guided && !guideOpen;
+  $('remind').checked = s.remind;
   $('start').hidden = s.started || !$('guide').hidden;
   if (!$('guide').hidden) showSlide();
   const sad = Math.min(s.hunger, s.thirst, s.activity ? 100 : s.happiness) < 30;

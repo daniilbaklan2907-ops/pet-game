@@ -83,6 +83,10 @@ button { font: inherit; font-weight: 800; font-size: 14px; color: var(--ink); cu
 .btn.quiet { background: var(--line); color: var(--ink); box-shadow: none; }
 .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 10px; border-radius: 18px; background: var(--card); }
 .row .text { flex: 1; min-width: 0; }
+.remind { margin-top: 20px; cursor: pointer; }
+.remind[hidden] { display: none; }
+.remind small { display: block; color: var(--muted); font-size: 13px; }
+.remind input { flex: none; width: 24px; height: 24px; accent-color: var(--primary); }
 .badge { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: #fff; background: #d9531e; }
 #self .badge { background: #6a49e8; }
 .chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }

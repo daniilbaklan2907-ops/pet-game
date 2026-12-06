@@ -106,8 +106,12 @@ const clamp = (n) => Math.max(0, Math.min(100, n));
 export const day = (now) => new Date(now).toLocaleDateString('sv');
 
 export const newState = (now) => ({
-  coins: 20, pet: 'cat', pets: { cat: 0 }, hunger: 80, thirst: 80, happiness: 80, updatedAt: now, done: {}, notes: {}, plans: {}, activity: null, wardrobe: [], outfits: {}, rooms: ['room'], room: 'room', names: {}, coats: {}, started: false, guided: false,
+  coins: 20, pet: 'cat', pets: { cat: 0 }, hunger: 80, thirst: 80, happiness: 80, updatedAt: now, done: {}, notes: {}, plans: {}, activity: null, wardrobe: [], outfits: {}, rooms: ['room'], room: 'room', names: {}, coats: {}, started: false, guided: false, remind: false,
 });
+
+// Что уходит на сервер для напоминаний: без записей к заданиям и планов, их видит только игрок.
+export const forServer = ({ pet, names, hunger, thirst, happiness, updatedAt, activity, done, started, remind }) =>
+  ({ pet, names, hunger, thirst, happiness, updatedAt, activity, done, started, remind });
 
 // Старое сохранение: опыт тогда считался вместе с монетами, поэтому рост начинается заново.
 export function restore(saved, now) {
