@@ -106,7 +106,7 @@ const clamp = (n) => Math.max(0, Math.min(100, n));
 export const day = (now) => new Date(now).toLocaleDateString('sv');
 
 export const newState = (now) => ({
-  coins: 20, pet: 'cat', pets: { cat: 0 }, hunger: 80, thirst: 80, happiness: 80, updatedAt: now, done: {}, notes: {}, plans: {}, activity: null, wardrobe: [], outfits: {}, rooms: ['room'], room: 'room', names: {}, coats: {}, started: false, guided: false, remind: false,
+  coins: 20, pet: 'cat', pets: { cat: 0 }, hunger: 80, thirst: 80, happiness: 80, updatedAt: now, done: {}, notes: {}, plans: {}, activity: null, wardrobe: [], outfits: {}, rooms: ['room'], room: 'room', names: {}, coats: {}, started: false, guided: false, remind: false, shared: null,
 });
 
 // Что уходит на сервер для напоминаний: без записей к заданиям и планов, их видит только игрок.
@@ -296,3 +296,62 @@ export function buyClothing(state, clothId) {
 }
 
 export const stageOf = (xp) => STAGES.findLast((s) => xp >= s.xp);
+
+// ---------- совместный питомец ----------
+// Живёт на сервере. Монеты у каждого хозяина свои, а опыт и шкалы общие.
+// Действия обоих применяются по тем же правилам, что у обычного питомца.
+export const SHARED_MAX = 2;
+const PET_FIELDS = ['hunger', 'thirst', 'happiness', 'updatedAt', 'activity'];
+const petPart = (s) => Object.fromEntries(PET_FIELDS.map((k) => [k, s[k]]));
+
+export const newShared = (id, kind, coat, member, now) => ({
+  id, kind, coat, name: null, xp: 0, hunger: 80, thirst: 80, happiness: 80, updatedAt: now, activity: null,
+  members: [{ ...member, done: {} }],
+});
+
+export function joinShared(sh, member) {
+  if (sh.members.some((m) => m.id === member.id)) return sh;
+  if (sh.members.length >= SHARED_MAX) return null;
+  return { ...sh, members: [...sh.members, { ...member, done: {} }] };
+}
+
+// op: { type: 'task', id } | { type: 'buy', id } | { type: 'name', name }. today: день по часам хозяина.
+export function applyShared(sh, op, memberId, now, today = day(now)) {
+  const me = sh.members.find((m) => m.id === memberId);
+  if (!me) return null;
+  const s = tick(petPart(sh), now);
+  if (op?.type === 'task') {
+    const xp = op.id === 'plan' ? PLAN_XP : TASKS.find((t) => t.id === op.id)?.xp;
+    if (!xp || me.done[op.id] === today) return null;
+    const done = Object.fromEntries(Object.entries(me.done).filter(([, d]) => d === today));
+    return { ...sh, ...s, xp: sh.xp + xp,
+      members: sh.members.map((m) => (m === me ? { ...m, done: { ...done, [op.id]: today } } : m)) };
+  }
+  if (op?.type === 'buy') {
+    const item = itemOf(op.id);
+    const next = item ? buy({ ...s, coins: item.price }, op.id, now) : null;
+    return next && { ...sh, ...petPart(next) };
+  }
+  if (op?.type === 'name') {
+    const next = renamePet({ pet: sh.kind, names: {} }, op.name);
+    return next && { ...sh, name: next.names[sh.kind] };
+  }
+  return null;
+}
+
+// Сколько заданий каждый хозяин сделал сегодня.
+export const todayCount = (member, today) => Object.values(member.done).filter((d) => d === today).length;
+
+// Игра показывает общего питомца как обычного: подставляет его опыт, шкалы, вид, окрас и имя.
+export const sharedView = (state, sh) => ({
+  ...state, ...petPart(sh), pet: sh.kind,
+  pets: { ...state.pets, [sh.kind]: sh.xp },
+  names: { ...state.names, [sh.kind]: sh.name ?? PETS.find((p) => p.id === sh.kind).name },
+  coats: { ...state.coats, [sh.kind]: sh.coat },
+});
+
+// Из результата действия над общим питомцем игроку остаётся только своё: монеты, задания, одежда...
+export const personal = (state, next) => ({
+  ...next, ...petPart(state), pet: state.pet, pets: state.pets, names: state.names, coats: state.coats,
+});
+

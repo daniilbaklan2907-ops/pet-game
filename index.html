@@ -44,6 +44,7 @@
   <label class="stat"><span data-icon="happiness">Счастье <b></b></span><progress id="happiness" max="100"></progress></label>
 </div>
 <label class="stat growth"><span data-icon="star"><em id="growthText"></em></span><progress id="growth" max="1"></progress></label>
+<p id="togetherText" class="together" hidden></p>
 
 <main id="tasksPanel">
   <h2>Спорт</h2><div id="sport"></div>
@@ -88,7 +89,8 @@
   <p id="aboutText"></p>
   <ol class="stages" id="aboutStages"></ol>
   <p id="aboutNext"></p>
-  <form method="dialog"><menu><button class="btn">Понятно</button></menu></form>
+  <form method="dialog"><menu><button type="button" class="btn quiet" id="aboutLeave" hidden>Покинуть</button>
+    <button type="button" class="btn quiet" id="aboutInvite" hidden>Позвать друга</button><button class="btn">Понятно</button></menu></form>
 </dialog>
 
 <dialog id="dialog">
@@ -101,12 +103,14 @@
 
 <script type="module">
 import { TASKS, SHOP, STAGES, PETS, PLAN_REWARD, PLAN_XP, MIN_NOTE, COMBO_BONUS, DECAY_PER_HOUR, newState, restore, xpOf, tick,
-         doTask, buy, blocked, itemOf, activityReward, newer, CLOTHES, outfitOf, toggleWear, buyClothing, ROOMS, chooseRoom, sceneOf, renamePet, nameOf, NAME_MAX, COATS, coatOf, setCoat, STARTERS, chooseStarter, isDone, forServer, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
+         doTask, buy, blocked, itemOf, activityReward, newer, CLOTHES, outfitOf, toggleWear, buyClothing, ROOMS, chooseRoom, sceneOf, renamePet, nameOf, NAME_MAX, COATS, coatOf, setCoat, STARTERS, chooseStarter, isDone, forServer, sharedView, personal, todayCount, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
 import { petSvg, icon, glyph, eatFx, fxSvg, PLAY_FX, SCENES } from './art.js';
 
 // Режим разработчика: только на своём компьютере (localhost/?dev), в отдельном сохранении.
 const DEV = location.hostname === 'localhost' && new URLSearchParams(location.search).has('dev');
-const KEY = DEV ? 'pet-dev' : 'pet-v1';
+// ?dev&as=1 и ?dev&as=2: два ненастоящих игрока для проверки совместного питомца на локальном сервере
+const AS = DEV ? new URLSearchParams(location.search).get('as') : null;
+const KEY = DEV ? `pet-dev${AS ?? ''}` : 'pet-v1';
 const unlockAll = (s) => ({ ...s, coins: 99999, wardrobe: CLOTHES.map((c) => c.id), rooms: ROOMS.map((r) => r.id),
   pets: Object.fromEntries(PETS.map((p) => [p.id, Math.max(s.pets[p.id] ?? 0, STAGES.at(-1).xp)])) });
 const $ = (id) => document.getElementById(id);
@@ -160,13 +164,75 @@ let state = await load();
 if (DEV) state = unlockAll(state);
 
 // Напоминания: состояние уходит на сервер только у тех, кто их включил.
-const SERVER = 'https://pet-server.daniilbaklan2907.workers.dev';
+const SERVER = AS ? 'http://localhost:8787' : 'https://pet-server.daniilbaklan2907.workers.dev';
 let syncTimer;
 function syncServer(was) {
   if (!SERVER || !tg?.initData || !(state.remind || was)) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => fetch(`${SERVER}/sync`, { method: 'POST', body: JSON.stringify({
     initData: tg.initData, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, state: forServer(state) }) }).catch(() => {}), 2000);
+}
+
+// Подпись как у Telegram, но тестовым токеном локального сервера. Только для ?dev&as=N.
+async function devInitData(id) {
+  const enc = new TextEncoder();
+  const fields = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: Number(id), first_name: `Игрок ${id}` }) };
+  const check = Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const key = (raw) => crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const secret = await crypto.subtle.sign('HMAC', await key(enc.encode('WebAppData')), enc.encode('123:TEST'));
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await key(secret), enc.encode(check)));
+  return new URLSearchParams({ ...fields, hash: [...sig].map((b) => b.toString(16).padStart(2, '0')).join('') }).toString();
+}
+
+// Совместный питомец живёт на сервере. together: он сам (с сервера) или null, если нет или нет связи.
+const BOT = 'PetTrainet_bot';
+const initData = AS ? await devInitData(AS) : tg?.initData ?? '';
+const canShare = Boolean(SERVER && initData);
+let together = null;
+async function call(op) {
+  try {
+    const r = await fetch(`${SERVER}/shared`, { method: 'POST', body: JSON.stringify({
+      initData, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, op }) });
+    return { status: r.status, data: await r.json().catch(() => null) };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+const onShared = () => Boolean(state.shared?.on && together);
+const view = () => (onShared() ? sharedView(state, together) : state);
+const partner = () => together?.members.find((m) => !m.id);
+const sharedName = () => nameOf(sharedView(state, together));
+
+async function refresh() {
+  if (!state.shared || !canShare) return;
+  const { status, data } = await call({ type: 'get' });
+  if (status === 200) together = data;
+  if (status === 404) { together = null; apply({ ...state, shared: null }); }
+  render();
+}
+setInterval(() => document.visibilityState === 'visible' && refresh(), 30000);
+
+// Действие над питомцем. С общим питомцем сначала сервер, и только если он согласен, свои монеты и отметки.
+async function act(fn, op) {
+  if (!onShared()) return apply(fn(state));
+  const next = fn(sharedView(state, together));
+  if (!next) return false;
+  const { status, data } = await call(op);
+  if (data) together = data;
+  if (status !== 200) {
+    toast(status ? 'Не получилось, попробуй ещё раз' : 'Нет связи с сервером, попробуй позже');
+    render();
+    return false;
+  }
+  return apply(personal(state, next));
+}
+// Своё, но на виду у общего питомца (одежда для его вида): серверу не нужно.
+const mine = (fn) => (onShared() ? ((next) => next && personal(state, next))(fn(view())) : fn(state));
+
+function invite() {
+  const link = BOT ? `https://t.me/${BOT}?startapp=${state.shared.id}` : `${location.origin}/?dev&as=2&join=${state.shared.id}`;
+  if (tg) tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Давай растить питомца вместе! 🐾')}`);
+  else { console.log('invite', link); toast(`Ссылка для друга: ${link}`); }
 }
 
 function apply(next) {
@@ -200,14 +266,14 @@ function pulse(cls, ms) {
 const joy = () => pulse('joy', 1200);
 
 // Живость: моргает в случайные моменты, иногда показывает привычку своего вида.
-const busy = () => state.activity || /\b(joy|eating|habit|face-\w+|petting|hug|waking|dozing|walking|lying)\b/.test($('scene').className);
+const busy = () => view().activity || /\b(joy|eating|habit|face-\w+|petting|hug|waking|dozing|walking|lying)\b/.test($('scene').className);
 (function blink() {
   pulse('blink', 180);
   if (Math.random() < 0.25) setTimeout(() => pulse('blink', 180), 320);
   setTimeout(blink, 1800 + Math.random() * 4500);
 })();
 (function habit() {
-  if (!busy() && xpOf(state) >= STAGES[1].xp) pulse('habit', 2600);
+  if (!busy() && xpOf(view()) >= STAGES[1].xp) pulse('habit', 2600);
   setTimeout(habit, 9000 + Math.random() * 9000);
 })();
 
@@ -218,6 +284,7 @@ function toast(text) {
 }
 
 const finish = (next) => { if (apply(next)) joy(); };
+const finishAct = async (fn, op) => { if (await act(fn, op)) joy(); };
 
 // Окно подтверждения: yes() вызывается только по кнопке ok. Закрытие и Esc ничего не делают.
 // Слушаем само нажатие, а не событие close: оно приходит с задержкой.
@@ -232,14 +299,18 @@ function sure(question, yes, { art = '', price, note = '', ok = 'Купить' }
 }
 
 // Описание животного и его стадии: ещё не достигнутые показаны силуэтом.
-function about(pet) {
-  const owned = pet.id in state.pets;
-  const xp = owned ? state.pets[pet.id] : 0;
+function about(pet, shared = null) {
+  const owned = Boolean(shared) || pet.id in state.pets;
+  const xp = shared ? shared.xp : owned ? state.pets[pet.id] : 0;
   const reached = STAGES.indexOf(stageOf(xp));
   const next = STAGES[reached + 1];
-  const coat = coatOf(state, pet.id);
-  $('aboutName').textContent = owned ? nameOf(state, pet.id) : pet.name;
-  $('aboutText').textContent = pet.about;
+  const coat = shared ? shared.coat : coatOf(state, pet.id);
+  $('aboutName').textContent = shared ? sharedName() : owned ? nameOf(state, pet.id) : pet.name;
+  $('aboutText').textContent = shared
+    ? `Совместный питомец${partner() ? `, друг: ${partner().name}` : ''}. Задания каждого из вас дают ему опыт, а еда, вода и прогулки общие. Монеты у каждого свои.`
+    : pet.about;
+  $('aboutLeave').hidden = !shared;
+  $('aboutInvite').hidden = !shared || Boolean(partner());
   // у ещё не открытого питомца цветное только яйцо
   $('aboutStages').innerHTML = STAGES.map((stage, i) =>
     `<li class="${i > reached ? 'future' : ''}">${petSvg(pet.id, i, { coat })}<small>${stage.name}</small></li>`).join('');
@@ -252,8 +323,8 @@ function purchase(item, note) {
   sure(`Купить «${item.name}»?`, () => buyItem(item), { art: icon(item.id, 96), price: item.price, note: `${note}.` });
 }
 
-function buyItem(item) {
-  if (!apply(buy(state, item.id, Date.now()))) return;
+async function buyItem(item) {
+  if (!await act((s) => buy(s, item.id, Date.now()), { type: 'buy', id: item.id })) return;
   scrollTo({ top: 0, behavior: 'smooth' });
   if (item.minutes) {
     pulse('face-wow', 700);
@@ -261,7 +332,7 @@ function buyItem(item) {
     toast(`${item.name}: начали!`);
     return;
   }
-  const stage = STAGES.indexOf(stageOf(xpOf(state)));
+  const stage = STAGES.indexOf(stageOf(xpOf(view())));
   $('fx').innerHTML = fxSvg(eatFx(item.id, stage));
   pulse('eating', 2800);
   clearTimeout(timers.fx);
@@ -285,8 +356,8 @@ function ask(question, onSave, text = '', { min = MIN_NOTE, max = 200, rows = 3 
   dialog.showModal();
 }
 
-$('stage').onclick = () => ask('Как зовут питомца?', (name) => finish(renamePet(state, name)),
-  nameOf(state), { min: 1, max: NAME_MAX, rows: 1 });
+$('stage').onclick = () => ask('Как зовут питомца?', (name) => finishAct((s) => renamePet(s, name), { type: 'name', name }),
+  nameOf(view()), { min: 1, max: NAME_MAX, rows: 1 });
 
 // Строка или карточка: картинка, название, подпись и кнопка.
 function block(parent, className, id, art, onclick) {
@@ -304,12 +375,12 @@ const reward = (coins, xp) => `<span class="chips">${icon('coin', 16)}${coins}${
 const row = (parent, id, onclick) => block(parent, 'row', id, `<span class="badge">${glyph(id)}</span>`, onclick);
 
 const rows = TASKS.map((task) => {
-  const done = (note) => finish(doTask(state, task.id, Date.now(), note));
+  const done = (note) => finishAct((s) => doTask(s, task.id, Date.now(), note), { type: 'task', id: task.id });
   const r = row(task.ask ? 'self' : 'sport', task.id, () => (task.ask ? ask(task.ask, done) : done()));
   r.title.textContent = task.name;
   return { task, ...r };
 });
-const today = row('self', 'plan', () => finish(donePlan(state, Date.now())));
+const today = row('self', 'plan', () => finishAct((s) => donePlan(s, Date.now()), { type: 'task', id: 'plan' }));
 const next = row('self', 'next', () => ask('Что сделаешь завтра?',
   (note) => apply(planTask(state, note, Date.now())), state.plans[tomorrow(Date.now())]));
 
@@ -338,7 +409,8 @@ const rooms = ROOMS.map((room) => {
 
 const pets = PETS.map((pet) => {
   const r = block('pets', 'card', pet.id, '<span class="portrait"></span>', () => {
-    const choose = () => finish(choosePet(state, pet.id));
+    const choose = () => finish(choosePet({ ...state, shared: state.shared && { ...state.shared, on: false } }, pet.id)
+      ?? (onShared() && { ...state, shared: { ...state.shared, on: false } }));
     if (pet.id in state.pets) choose();
     else sure(`Открыть питомца «${pet.name}»?`, choose,
       { art: petSvg(pet.id, 3), price: pet.price, note: 'Начнёт с яйца.', ok: 'Открыть' });
@@ -349,6 +421,55 @@ const pets = PETS.map((pet) => {
   r.button.before(info);
   return { pet, ...r };
 });
+
+// Карточка совместного питомца: позвать друга или выбрать его.
+const sharedCard = block('pets', 'card', 'shared', '<span class="portrait"></span>', () => {
+  if (state.shared) { if (together) finish({ ...state, shared: { ...state.shared, on: true } }); return; }
+  const kind = PETS.find((p) => p.id === state.pet);
+  sure(`Растить вместе с другом: ${kind.name.toLowerCase()}?`, async () => {
+    const { status, data } = await call({ type: 'create', kind: state.pet, coat: coatOf(state) });
+    if (status !== 200) return toast(status ? 'Не получилось, попробуй ещё раз' : 'Нет связи с сервером, попробуй позже');
+    together = data;
+    finish({ ...state, shared: { id: data.id, on: true } });
+    invite();
+  }, { art: petSvg(state.pet, 3, { coat: coatOf(state) }), ok: 'Позвать друга',
+    note: 'Появится новое яйцо этого вида и окраса, общее для вас двоих. Другой вид: сначала выбери его в «Питомцах».' });
+});
+const sharedInfo = Object.assign(document.createElement('button'), { type: 'button', className: 'btn quiet', textContent: 'О питомце' });
+sharedInfo.onclick = () => together && about(PETS.find((p) => p.id === together.kind), together);
+sharedCard.button.before(sharedInfo);
+$('aboutInvite').onclick = invite;
+$('aboutLeave').onclick = () => {
+  $('about').close();
+  sure('Покинуть совместного питомца?', async () => {
+    const { status } = await call({ type: 'leave' });
+    if (status !== 200) return toast('Нет связи с сервером, попробуй позже');
+    together = null;
+    apply({ ...state, shared: null });
+  }, { ok: 'Покинуть', note: 'Он останется у друга. Если уйдёте оба, он исчезнет.' });
+};
+
+// Приглашение: ссылка t.me/бот?startapp=код открывает игру с этим кодом.
+const inviteCode = AS ? new URLSearchParams(location.search).get('join') : tg?.initDataUnsafe?.start_param;
+let inviteSeen = false;
+async function maybeJoin() {
+  if (!inviteCode || inviteSeen || !canShare || !state.started || !$('guide').hidden) return;
+  inviteSeen = true;
+  const { status, data } = await call({ type: 'peek', id: inviteCode });
+  if (status !== 200) return toast(status ? 'Приглашение не найдено' : 'Нет связи с сервером, попробуй позже');
+  if (data.mine) { finish({ ...state, shared: { id: inviteCode, on: true } }); return refresh(); }
+  if (data.full) return toast('У этого питомца уже двое хозяев');
+  if (state.shared) return toast('У тебя уже есть совместный питомец');
+  const name = data.name ?? PETS.find((p) => p.id === data.kind).name;
+  sure(`${data.from} зовёт растить вместе: ${name}. Присоединиться?`, async () => {
+    const r = await call({ type: 'join', id: inviteCode });
+    if (r.status !== 200) return toast('Не получилось присоединиться');
+    together = r.data;
+    finish({ ...state, shared: { id: inviteCode, on: true } });
+    scrollTo({ top: 0, behavior: 'smooth' });
+  }, { art: petSvg(data.kind, 3, { coat: data.coat }), ok: 'Присоединиться',
+    note: 'Задания каждого из вас дают ему опыт, а еда, вода и прогулки общие.' });
+}
 
 // Инструкция «Как играть»: сама при первом запуске, потом по кнопке «?». Числа берутся из правил игры.
 const tasksXp = TASKS.reduce((sum, t) => sum + t.xp, 0);
@@ -438,12 +559,13 @@ const coats = [0, 1, 2].map((i) => block('coats', 'card', `coat-${i}`, '<span cl
 
 const clothes = CLOTHES.map((cloth) => {
   const r = block(`wear-${cloth.slot}`, 'card', cloth.id, '<span class="portrait"></span>', () => {
-    if (state.wardrobe.includes(cloth.id)) { finish(toggleWear(state, cloth.id)); return; }
-    const stage = STAGES.indexOf(stageOf(xpOf(state))) || 3;
+    if (state.wardrobe.includes(cloth.id)) { finish(mine((s) => toggleWear(s, cloth.id))); return; }
+    const v = view();
+    const stage = STAGES.indexOf(stageOf(xpOf(v))) || 3;
     sure(`Купить «${cloth.name}»?`, () => {
-      finish(buyClothing(state, cloth.id));
+      finish(mine((s) => buyClothing(s, cloth.id)));
       scrollTo({ top: 0, behavior: 'smooth' });
-    }, { art: petSvg(state.pet, stage, { outfit: { [cloth.slot]: cloth.id }, coat: coatOf(state) }), price: cloth.price });
+    }, { art: petSvg(v.pet, stage, { outfit: { [cloth.slot]: cloth.id }, coat: coatOf(v) }), price: cloth.price });
   });
   r.title.textContent = cloth.name;
   return { cloth, ...r };
@@ -571,7 +693,7 @@ function render() {
     return;
   }
 
-  const s = tick(state, now);
+  const s = tick(view(), now);
   const xp = xpOf(s);
   const stage = stageOf(xp);
   const stageIndex = STAGES.indexOf(stage);
@@ -587,7 +709,14 @@ function render() {
   const ids = s.activity?.ids ?? [];
   const place = sceneOf(s);
 
-  $('stageText').textContent = `${petName} · ${stage.name.toLowerCase()}`;
+  $('stageText').textContent = `${petName}${onShared() ? ' 👥' : ''} · ${stage.name.toLowerCase()}`;
+  $('togetherText').hidden = !onShared();
+  if (onShared()) {
+    const [me, friend] = [together.members.find((m) => m.id), partner()];
+    const today = day(now);
+    $('togetherText').textContent = friend ? `Сегодня заданий: ты: ${todayCount(me, today)} · ${friend.name}: ${todayCount(friend, today)}`
+      : 'Друг ещё не присоединился. Позвать можно в «О питомце».';
+  }
   paint($('coins'), s.coins, () => `${icon('coin', 20)}${s.coins}`);
   const outfit = outfitOf(s);
   const coat = coatOf(s);
@@ -686,27 +815,48 @@ function render() {
     note.textContent = stageIndex ? '' : 'Виден после вылупления';
     el.classList.toggle('active', id === coat);
     pick.textContent = id === coat ? 'Выбран' : 'Выбрать';
-    pick.disabled = id === coat;
+    pick.disabled = id === coat || onShared(); // окрас общего выбран при создании
   }
 
+  // свои питомцы: всегда из своего сохранения, даже когда выбран общий
   for (const { el, pet, title, art, note, button: choose } of pets) {
-    const owned = pet.id in s.pets;
-    const name = nameOf(s, pet.id);
+    const owned = pet.id in state.pets;
+    const name = nameOf(state, pet.id);
+    const current = !onShared() && pet.id === state.pet;
     title.textContent = name === pet.name ? name : `${name} (${pet.name.toLowerCase()})`;
-    const petStage = owned ? STAGES.indexOf(stageOf(s.pets[pet.id])) : 3;
-    paint(art, `${pet.id} ${petStage} ${coatOf(s, pet.id)} ${JSON.stringify(outfitOf(s, pet.id))}`,
-      () => petSvg(pet.id, petStage, { outfit: outfitOf(s, pet.id), coat: coatOf(s, pet.id) }));
+    const petStage = owned ? STAGES.indexOf(stageOf(state.pets[pet.id])) : 3;
+    paint(art, `${pet.id} ${petStage} ${coatOf(state, pet.id)} ${JSON.stringify(outfitOf(state, pet.id))}`,
+      () => petSvg(pet.id, petStage, { outfit: outfitOf(state, pet.id), coat: coatOf(state, pet.id) }));
     note.textContent = owned ? STAGES[petStage].name : 'Начнёт с яйца';
-    el.classList.toggle('active', pet.id === s.pet);
-    const label = pet.id === s.pet ? 'Выбран' : owned ? 'Выбрать' : `Открыть ${icon('coin', 18)}${pet.price}`;
+    el.classList.toggle('active', current);
+    const label = current ? 'Выбран' : owned ? 'Выбрать' : `Открыть ${icon('coin', 18)}${pet.price}`;
     paint(choose, label, () => label);
-    choose.classList.toggle('done', pet.id === s.pet);
-    choose.disabled = pet.id === s.pet || (!owned && s.coins < pet.price);
+    choose.classList.toggle('done', current);
+    choose.disabled = current || (!owned && s.coins < pet.price);
   }
+
+  {
+    const { el, title, art, note, button } = sharedCard;
+    const sh = together;
+    const sStage = sh ? STAGES.indexOf(stageOf(sh.xp)) : 0;
+    title.textContent = sh ? `${sharedName()} 👥` : '👥 Вместе с другом';
+    note.textContent = !canShare ? 'Работает в Telegram' : !state.shared ? 'Растите одного питомца вдвоём'
+      : !sh ? 'Нет связи с сервером' : partner() ? `Друг: ${partner().name}` : 'Ждём друга';
+    paint(art, sh ? `${sh.kind} ${sStage} ${sh.coat}` : `new ${state.pet} ${coatOf(state)}`,
+      () => (sh ? petSvg(sh.kind, sStage, { coat: sh.coat, outfit: outfitOf(state, sh.kind) }) : petSvg(state.pet, 0)));
+    el.classList.toggle('active', onShared());
+    const label = !state.shared ? 'Позвать друга' : onShared() ? 'Выбран' : 'Выбрать';
+    paint(button, label, () => label);
+    button.classList.toggle('done', onShared());
+    button.disabled = !canShare || onShared() || (state.shared && !sh);
+    sharedInfo.hidden = !sh;
+  }
+  maybeJoin();
 }
 
 render();
 setInterval(render, 1000);
+refresh();
 document.addEventListener('visibilitychange', render);
 </script>
 </body>
