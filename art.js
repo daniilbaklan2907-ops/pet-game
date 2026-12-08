@@ -86,8 +86,10 @@ const fur = (rx, ry, n, d, cx = 0, cy = 0) => {
 const strands = (rx, ry, n, len, cx = 0, cy = 0, from = 0, to = 2 * Math.PI) => {
   let d = '';
   for (let i = 0; i < n; i++) {
-    const t = from + ((to - from) * (i + 0.5)) / n + Math.sin(i * 12.9) * 0.06;
-    const k = 0.94 + Math.sin(i * 7.3) * 0.03, dx = -Math.cos(t) * len, dy = -Math.sin(t) * len;
+    // неровно, как настоящая шерсть: «случайные» сдвиги от sin, одинаковые при каждой отрисовке
+    const t = from + ((to - from) * (i + 0.5)) / n + Math.sin(i * 12.9) * 0.1;
+    const k = 0.92 + Math.sin(i * 7.3) * 0.06, r = len * (0.7 + 0.5 * Math.abs(Math.sin(i * 3.7)));
+    const dx = -Math.cos(t + 0.25) * r, dy = -Math.sin(t + 0.25) * r;
     d += `M${(cx + rx * k * Math.cos(t)).toFixed(1)} ${(cy + ry * k * Math.sin(t)).toFixed(1)}q${(dx / 2 + dy / 4).toFixed(1)} ${(dy / 2 - dx / 4).toFixed(1)} ${dx.toFixed(1)} ${dy.toFixed(1)}`;
   }
   return d;
@@ -146,7 +148,8 @@ const MUZZLE = {
     ${mirror(`<g fill="${l.dark}" opacity=".45"><circle cx="-12" cy="19" r="1.1"/><circle cx="-16" cy="22" r="1.1"/><circle cx="-11" cy="24" r="1.1"/><circle cx="-20" cy="19" r="1"/></g>`)}
     <path d="M-6.5 11.5Q0 9 6.5 11.5 6.5 14.5 0 19-6.5 14.5-6.5 11.5Z" fill="#ee7488" ${o(l, 1.4)}/>
     <path d="M0 14.5v4" stroke="${l.line}" stroke-width="1.3"/><ellipse cx="-2.2" cy="12.4" rx="2.4" ry="1.1" fill="#fff" opacity=".8"/>
-    ${mirror(`<path d="M-22 18Q-40 12-60 11M-22 22Q-40 21-60 24M-22 25Q-38 28-55 33" stroke="${l.line}" stroke-width="1.1" fill="none" opacity=".55"/>`)}`,
+    ${mirror(`<g fill="none" stroke-linecap="round"><path d="M-22 18Q-40 12-62 10M-22 22Q-40 21-63 24M-22 25Q-38 28-57 34" stroke="${l.line}" stroke-width="2.2" opacity=".3"/>
+      <path d="M-22 18Q-40 12-62 10M-22 22Q-40 21-63 24M-22 25Q-38 28-57 34" stroke="#fff" stroke-width="1.2" opacity=".95"/></g>`)}`,
   dog: (l) => `<ellipse cy="22" rx="27" ry="19" fill="${l.light}"/>
     <ellipse cy="12" rx="10" ry="7.5" fill="#33221c"/><ellipse cx="-3" cy="9.5" rx="3.5" ry="2" fill="#fff" opacity=".7"/><circle cx="4" cy="9" r="1.2" fill="#fff" opacity=".6"/>
     <path d="M0 19v6" stroke="${l.line}" stroke-width="2"/>`,
@@ -328,6 +331,7 @@ function face(look, eye, sad, id, lidColor, hd) {
       ${sparkle(e * 0.42, -e * 0.55, e * 0.28, 'glint')}
     </g>
     <ellipse rx="${e}" ry="${e * 1.15}" fill="none" stroke="#241a2e" stroke-width="2"/>
+    ${hd ? `<path d="M${-e * 0.78} ${e * 1.02}Q0 ${e * 1.5} ${e * 0.78} ${e * 1.02}" fill="none" stroke="${look.inner}" stroke-width="${e * 0.13}" stroke-linecap="round" opacity=".6"/>` : ''}
     <path d="M${-e * 1.02} ${-e * 0.1}A${e * 1.02} ${e * 1.17} 0 0 1 ${e * 1.02} ${-e * 0.1}" fill="none" stroke="#241a2e" stroke-width="${e * 0.3}" stroke-linecap="round"/>
     <path d="M${s * e * 0.92} ${-e * 0.45}l${s * e * 0.48} ${-e * 0.3}M${s * e * 0.66} ${-e * 0.86}l${s * e * 0.36} ${-e * 0.42}" stroke="#241a2e" stroke-width="${e * 0.16}" stroke-linecap="round"/>
     </g>`;
@@ -386,15 +390,21 @@ function creature(petId, stage, sad, id, outfit, coat) {
     if (!hd) return `<${shape} fill="${fill}" ${stroke}/><${shape} fill="url(#${id}s)"/><${shape} fill="url(#${id}g)"/>`;
     const c = `${id}c${clips++}`;
     return `<clipPath id="${c}"><${shape}/></clipPath><${shape} fill="${fill}"/><g clip-path="url(#${c})"><${shape} fill="url(#${id}s)"/><${shape} fill="url(#${id}g)"/>
-      <g transform="translate(-3 -4)"><${shape} fill="none" stroke="${l.hi}" stroke-width="7" opacity=".55" filter="url(#${id}b)"/></g></g>${stroke && `<${shape} fill="none" ${stroke}/>`}`;
+      <g transform="translate(-3 -4)"><${shape} fill="none" stroke="${l.hi}" stroke-width="9" opacity=".75" filter="url(#${id}b)"/></g></g>${stroke && `<${shape} fill="none" ${stroke}/>`}`;
   };
   const fuzz = (path, color, w, op) => hd ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" opacity="${op}"/>` : '';
+  // шерсть слоями: тёмные пряди по краю и внутри, светлые там, куда падает свет (слева сверху)
+  const coatFur = (rx, ry, n, cx = 0, cy = 0) => fuzz(strands(rx, ry, n, 9, cx, cy), l.shade, 1.6, 0.6)
+    + fuzz(strands(rx * 0.74, ry * 0.74, Math.round(n * 0.7), 7, cx, cy), l.shade, 1.3, 0.35)
+    + fuzz(strands(rx * 0.96, ry * 0.96, Math.round(n * 0.3), 8, cx, cy, Math.PI * 1.02, Math.PI * 1.55), l.hi, 2.2, 0.95)
+    + fuzz(strands(rx * 0.7, ry * 0.7, Math.round(n * 0.22), 6, cx, cy, Math.PI * 1.05, Math.PI * 1.5), l.hi, 1.8, 0.8)
+    + fuzz(strands(rx * 0.97, ry * 0.97, Math.round(n * 0.25), 7, cx, cy, Math.PI * 0.05, Math.PI * 0.45), l.hi, 1.5, 0.55);
   const headPath = fluffy ? fur(53, 47, 18, 4.5) : oval(53, 47);
   const bodyPath = fluffy ? fur(40, 40, 14, 3.5) : oval(40, 40);
   const belly = dragon
     ? `${vol(`ellipse cy="8" rx="24" ry="29"`, l.light)}<path d="M-20-4h40M-23 8h46M-21 20h42" stroke="#d9b94a" stroke-width="2" fill="none"/>`
     : penguin ? `${vol(`ellipse cy="5" rx="29" ry="33"`, l.light)}${sparkle(-12, -12, 6)}${sparkle(10, 4, 4)}${sparkle(-4, 18, 3)}`
-    : `${vol(`path d="${fur(23, 27, 14, 3, 0, 9)}"`, l.light)}<path d="${fur(15, 8, 9, 4, 0, -15)}" fill="${l.light}"/>${fuzz(strands(21, 25, 18, 6, 0, 9), l.shade, 1.3, 0.4)}`;
+    : `${vol(`path d="${fur(23, 27, 14, 3, 0, 9)}"`, l.light)}<path d="${hd ? fur(19, 11, 12, 5, 0, -14) : fur(15, 8, 9, 4, 0, -15)}" fill="${l.light}"/>${fuzz(strands(21, 25, 22, 7, 0, 9), l.shade, 1.3, 0.45)}${fuzz(strands(17, 10, 12, 5, 0, -14), l.shade, 1.2, 0.4)}`;
   const spots = petId === 'dog' ? `<ellipse cx="-27" cy="-8" rx="9" ry="13" fill="${l.dark}" opacity=".7"/><ellipse cx="24" cy="20" rx="7" ry="6" fill="${l.dark}" opacity=".55"/>`
     : petId === 'cat' ? `<path d="M-39-4h11M-40 9h10M39-4H28M40 9H30M-35-17h8M35-17h-8M-36 22h8M36 22h-8" stroke="${l.dark}" stroke-width="5" stroke-linecap="round"/>`
     : petId === 'panda' ? `<path d="M-37-15Q0 8 37-15C28-32 14-40 0-40S-28-32-37-15Z" fill="${l.dark}"/>`
@@ -427,8 +437,8 @@ function creature(petId, stage, sad, id, outfit, coat) {
 
   return `<defs>${gradient(id, l.hi, l.main, hd ? mix(l.shade, l.line, 0.3) : l.shade)}
     <linearGradient id="${id}s" x2="0" y2="1"><stop offset=".45" stop-color="${l.shade}" stop-opacity="0"/><stop offset="1" stop-color="${l.shade}" stop-opacity=".6"/></linearGradient>
-    <radialGradient id="${id}g" cx=".36" cy=".22" r=".42"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="${id}o"><stop offset="0" stop-color="${l.line}" stop-opacity=".32"/><stop offset="1" stop-color="${l.line}" stop-opacity="0"/></radialGradient>
+    <radialGradient id="${id}g" cx=".36" cy=".22" r=".42"><stop offset="0" stop-color="#fff" stop-opacity="${hd ? 0.75 : 0.55}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="${id}o"><stop offset="0" stop-color="${l.line}" stop-opacity="${hd ? 0.5 : 0.32}"/><stop offset="1" stop-color="${l.line}" stop-opacity="0"/></radialGradient>
     <radialGradient id="${id}r"><stop offset="0" stop-color="#ff7b93" stop-opacity=".6"/><stop offset="1" stop-color="#ff7b93" stop-opacity="0"/></radialGradient>
     <linearGradient id="${id}e" x2="0" y2="1"><stop offset="0" stop-color="${mix(l.iris, '#000000', 0.5)}"/><stop offset=".5" stop-color="${l.iris}"/><stop offset="1" stop-color="${mix(l.iris, '#ffffff', 0.45)}"/></linearGradient>
     ${petId === 'fox' ? `<linearGradient id="${id}k" x2="0" y2="1"><stop offset=".5" stop-color="${l.main}"/><stop offset=".62" stop-color="${l.foot}"/></linearGradient>` : ''}
@@ -442,7 +452,7 @@ function creature(petId, stage, sad, id, outfit, coat) {
       <g class="breathe">
         <g transform="${bodyScale}">
           ${dragon ? mirror(`<path d="M-36-22-50-20-40-10ZM-40-4-54 2-41 8ZM-38 14-50 22-36 26Z" fill="${l.inner}" ${o(l, 2)}/>`) : ''}
-          ${vol(`path d="${bodyPath}"`, f, o(l, 2.2))}${fuzz(strands(39, 39, 30, 8), l.shade, 1.5, 0.5)}${costume ? costume.body : belly + spots}
+          ${vol(`path d="${bodyPath}"`, f, o(l, 2.2))}${coatFur(39, 39, 32)}${costume ? costume.body : belly + spots}
           <ellipse cy="${chin}" rx="32" ry="11" fill="url(#${id}o)"/>
           <g class="rumble" fill="none" stroke="${l.line}" stroke-width="2.4" stroke-linecap="round"><path d="M46 2q3-4 6 0t6 0M48 12q3-4 6 0t6 0"/></g>
         </g>
@@ -451,14 +461,14 @@ function creature(petId, stage, sad, id, outfit, coat) {
       <g transform="translate(100 ${g.hy}) scale(${headScale})"><g class="head">
         ${EARS[petId](l, f, hd && sad ? -16 : 0)}
         ${petId === 'hamster' ? mirror(`<g class="pouch">${vol(`path d="${fur(19, 17, 11, 3, -42, 14)}"`, f, o(l))}</g>`) : ''}
-        ${vol(`path d="${headPath}"`, f, o(l))}${fuzz(strands(51, 45, 44, 9), l.shade, 1.5, 0.5)}${fuzz(strands(49, 43, 12, 7, 0, 0, Math.PI * 1.08, Math.PI * 1.5), l.hi, 2, 0.9)}
+        ${vol(`path d="${headPath}"`, f, o(l))}${coatFur(51, 45, 48)}
         ${petId === 'cat' ? mirror(`<path d="M-50 6-66 13-52 19-63 31-40 33Z" fill="${l.main}" ${o(l, 2)}/>`) : ''}
         ${petId === 'fox' ? mirror(`<path d="M-50 2-66 10-53 15-64 26-48 26-56 36-36 32Z" fill="${l.light}" ${o(l, 2)}/>`) : ''}
         ${['cat', 'dog', 'fox', 'hamster'].includes(petId) ? `<path d="M-10-43-6-56-1-46 3-59 7-46 13-53 11-42Z" fill="${f}"/>
           <path d="M-10-43-6-56-1-46 3-59 7-46 13-53 11-42" fill="none" ${o(l, 2)}/>` : ''}
         ${stage >= 2 ? MARKS[petId](l) : ''}
         ${MUZZLE[petId](l)}
-        ${face(l, g.eye * (hd ? 1.12 : 1), sad, id, petId === 'panda' ? '#fff' : l.main, hd)}
+        ${face(l, g.eye * (hd ? 1.15 : 1), sad, id, petId === 'panda' ? '#fff' : l.main, hd)}
         ${mouth(petId, sad)}
         ${petId === 'cat' ? `<g transform="translate(17 42) rotate(-24)"><g class="paw-up">${vol('ellipse rx="10" ry="12.5"', costume?.sleeve ?? f, o(l, 2.2))}
           <g fill="${l.inner}"><ellipse cy="-4" rx="2.6" ry="2.2"/><ellipse cx="-5" cy="-2" rx="2.2" ry="2"/><ellipse cx="5" cy="-2" rx="2.2" ry="2"/><ellipse cy="4" rx="4.5" ry="3.5"/></g></g></g>` : ''}

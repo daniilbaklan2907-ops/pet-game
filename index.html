@@ -839,11 +839,18 @@ function render() {
     const { el, title, art, note, button } = sharedCard;
     const sh = together;
     const sStage = sh ? STAGES.indexOf(stageOf(sh.xp)) : 0;
-    title.textContent = sh ? `${sharedName()} 👥` : '👥 Вместе с другом';
-    note.textContent = !canShare ? 'Работает в Telegram' : !state.shared ? 'Растите одного питомца вдвоём'
+    // пока общего нет, это яркий баннер над списком; потом первая карточка в списке
+    const banner = !state.shared;
+    const home = banner ? $('petsPanel') : $('pets');
+    if (home.firstElementChild !== el) home.prepend(el);
+    el.classList.toggle('invite', banner);
+    title.textContent = sh ? `${sharedName()} 👥` : banner ? 'Растите питомца вместе с другом' : '👥 Вместе с другом';
+    note.textContent = !canShare ? 'Работает в Telegram' : banner ? 'Задания обоих растят одного питомца, а еду и прогулки вы делите.'
       : !sh ? 'Нет связи с сервером' : partner() ? `Друг: ${partner().name}` : 'Ждём друга';
+    const friend = STARTERS.find((id) => id !== state.pet);
     paint(art, sh ? `${sh.kind} ${sStage} ${sh.coat}` : `new ${state.pet} ${coatOf(state)}`,
-      () => (sh ? petSvg(sh.kind, sStage, { coat: sh.coat, outfit: outfitOf(state, sh.kind) }) : petSvg(state.pet, 0)));
+      () => (sh ? petSvg(sh.kind, sStage, { coat: sh.coat, outfit: outfitOf(state, sh.kind) })
+        : petSvg(state.pet, 3, { coat: coatOf(state) }) + petSvg(friend, 3)));
     el.classList.toggle('active', onShared());
     const label = !state.shared ? 'Позвать друга' : onShared() ? 'Выбран' : 'Выбрать';
     paint(button, label, () => label);

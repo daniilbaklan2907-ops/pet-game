@@ -81,6 +81,7 @@ button { font: inherit; font-weight: 800; font-size: 14px; color: var(--ink); cu
 .btn:disabled { background: var(--line); color: var(--muted); box-shadow: none; cursor: default; }
 .btn.done { background: var(--good-bg); color: var(--good); }
 .btn.quiet { background: var(--line); color: var(--ink); box-shadow: none; }
+.btn[hidden] { display: none; }
 .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 10px; border-radius: 18px; background: var(--card); }
 .row .text { flex: 1; min-width: 0; }
 .together { margin: -4px 4px 10px; color: var(--muted); font-size: 14px; text-align: center; }
@@ -138,6 +139,16 @@ body:has(#start:not([hidden])) > :not(#start, dialog, #toast, script) { display:
 .card .text { flex: 1; }
 .card .btn { width: 100%; margin-top: 6px; }
 .card.active { outline: 3px solid var(--primary); }
+/* «Растите вместе с другом»: широкий яркий баннер над списком питомцев */
+.card.invite { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; margin: 16px 0 2px;
+               padding: 12px 14px 16px; background: var(--primary); color: #fff; text-align: left; box-shadow: 0 4px 0 var(--primary-dark); }
+.card.invite .portrait { display: flex; width: auto; height: 84px; }
+.card.invite .portrait svg { width: 66px; height: 84px; }
+.card.invite .portrait svg + svg { margin-left: -14px; }
+.card.invite .text > div { font-size: 17px; font-weight: 800; line-height: 1.2; }
+.card.invite small { color: #e8e2ff; }
+.card.invite .btn { grid-column: 1 / -1; background: #fff; color: var(--primary); box-shadow: 0 4px 0 var(--primary-dark); }
+.card.invite .btn:disabled { opacity: .6; box-shadow: none; }
 .card .portrait { width: 110px; height: 121px; }
 .card .portrait svg { width: 100%; height: 100%; overflow: visible; }
 #clothesPanel .portrait { margin-top: 20px; }
