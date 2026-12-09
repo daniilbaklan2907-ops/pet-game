@@ -105,6 +105,7 @@
 import { TASKS, SHOP, STAGES, PETS, PLAN_REWARD, PLAN_XP, MIN_NOTE, COMBO_BONUS, DECAY_PER_HOUR, newState, restore, xpOf, tick,
          doTask, buy, blocked, itemOf, activityReward, newer, CLOTHES, outfitOf, toggleWear, buyClothing, ROOMS, chooseRoom, sceneOf, renamePet, nameOf, NAME_MAX, COATS, coatOf, setCoat, STARTERS, chooseStarter, isDone, forServer, sharedView, personal, todayCount, stageOf, planTask, donePlan, choosePet, day, tomorrow } from './game.js';
 import { petSvg, icon, glyph, eatFx, fxSvg, PLAY_FX, SCENES } from './art.js';
+import { animate } from './motion.js';
 
 // Режим разработчика: только на своём компьютере (localhost/?dev), в отдельном сохранении.
 const DEV = location.hostname === 'localhost' && new URLSearchParams(location.search).has('dev');
@@ -587,6 +588,7 @@ for (const el of document.querySelectorAll('[data-glyph]')) el.innerHTML = NAV[e
 const pet = $('pet'), scene = $('scene');
 const hatched = () => xpOf(state) >= STAGES[1].xp;
 let press = null, taps = [], idleAt = Date.now();
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) animate(pet, scene, document.querySelector('.stage-box'));
 
 function hearts(n) {
   $('hearts').innerHTML = Array.from({ length: n }, (_, i) =>
@@ -612,8 +614,16 @@ function look(e) {
   pet.style.setProperty('--lx', `${(dx * k).toFixed(2)}px`);
   pet.style.setProperty('--ly', `${(dy * k).toFixed(2)}px`);
   clearTimeout(timers.look);
-  timers.look = setTimeout(() => { pet.style.setProperty('--lx', '0px'); pet.style.setProperty('--ly', '0px'); }, 2500);
+  timers.look = setTimeout(() => { timers.look = 0; pet.style.setProperty('--lx', '0px'); pet.style.setProperty('--ly', '0px'); }, 2500);
 }
+// сам иногда смотрит по сторонам: быстро переводит взгляд и задерживает его
+(function gaze() {
+  setTimeout(gaze, 1200 + Math.random() * 3800);
+  if (timers.look || busy() || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const center = Math.random() < 0.35, r = (k) => ((Math.random() * 2 - 1) * k).toFixed(2);
+  pet.style.setProperty('--lx', center ? '0px' : `${r(2.6)}px`);
+  pet.style.setProperty('--ly', center ? '0px' : `${r(1.4)}px`);
+})();
 addEventListener('pointermove', look);
 addEventListener('pointerdown', (e) => { look(e); if (e.target.closest('#pet') === null) awake(); });
 
